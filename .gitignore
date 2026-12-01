@@ -1,2 +1,5 @@
 /target
 .vscode
+/gf-out
+gf-capture*.jsonl
+gf-catalog*.json

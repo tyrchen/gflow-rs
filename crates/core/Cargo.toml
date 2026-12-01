@@ -1,21 +1,34 @@
 [package]
-name = "gflow-rs-core"
-description = """
-
-"""
-categories = ["development-tools"]
-keywords = []
+name = "gf-core"
+description = "Session, browser, transport and generation logic behind the gf CLI for Google Flow."
+categories = ["command-line-utilities", "multimedia::video"]
+keywords = ["google-flow", "veo", "video-generation"]
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 documentation.workspace = true
 repository.workspace = true
-homepage.workspace = true
 
 [dependencies]
-anyhow.workspace = true
+config.workspace = true
+flow-wire.workspace = true
+form_urlencoded.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+reqwest.workspace = true
+secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+rstest.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

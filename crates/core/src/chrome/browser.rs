@@ -1,0 +1,461 @@
+//! The browser actor: owns one Chrome process and answers "mint a token" and "give me the
+//! session".
+//!
+//! One page target is kept armed on a `flow.google.com/project/<id>` page, where Google's
+//! reCAPTCHA Enterprise script runs. A token minted on one project's page is accepted for any
+//! project. The page is replaced after 10 minutes without a mint (a page resumed after a long idle
+//! or a system sleep was refused) and after any refusal (a refused page stays refused; a fresh
+//! one passes) — both measured by gflow-cli.
+
+use std::{
+    path::PathBuf,
+    time::{Duration, SystemTime},
+};
+
+use flow_wire::{
+    ORIGIN, ProjectId,
+    rpc::{RecaptchaAction, RecaptchaToken},
+};
+use serde_json::{Value, json};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinHandle,
+    time::{Instant, sleep, timeout},
+};
+use tracing::{debug, info, warn};
+
+use super::{
+    cdp::Cdp,
+    launch::{ChromeProcess, Visibility, launch_with_devtools},
+};
+use crate::{
+    GfError, Result,
+    session::{BrowserCookie, Session, reduced_user_agent},
+};
+
+const REARM_AFTER: Duration = Duration::from_secs(600);
+const MINT_BUDGET: Duration = Duration::from_secs(15);
+const MINT_RETRY: Duration = Duration::from_millis(500);
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// How to start the browser.
+#[derive(Debug, Clone)]
+pub struct BrowserOptions {
+    /// The Chrome binary.
+    pub chrome: PathBuf,
+    /// The profile's Chrome user-data directory.
+    pub user_data_dir: PathBuf,
+    /// Headless or headed.
+    pub visibility: Visibility,
+    /// How long a navigation may take.
+    pub navigation_timeout: Duration,
+    /// The profile name, for error messages.
+    pub profile: String,
+    /// The proxy Chrome must use (none: direct).
+    pub proxy: Option<String>,
+}
+
+enum Request {
+    Mint {
+        project: ProjectId,
+        action: RecaptchaAction,
+        reply: oneshot::Sender<Result<RecaptchaToken>>,
+    },
+    Session {
+        reply: oneshot::Sender<Result<Session>>,
+    },
+    Discard,
+    Shutdown {
+        reply: oneshot::Sender<()>,
+    },
+}
+
+/// A handle on the browser actor.
+#[derive(Debug)]
+pub struct BrowserHandle {
+    tx: mpsc::Sender<Request>,
+    task: JoinHandle<()>,
+}
+
+impl BrowserHandle {
+    /// Start Chrome on the profile and the actor that owns it.
+    ///
+    /// # Errors
+    ///
+    /// [`GfError::Chrome`], [`GfError::ProfileInUse`] or [`GfError::Cdp`] when Chrome cannot
+    /// be started or reached.
+    pub async fn launch(options: BrowserOptions) -> Result<Self> {
+        let process = launch_with_devtools(
+            &options.chrome,
+            &options.user_data_dir,
+            options.visibility,
+            options.proxy.as_deref(),
+        )
+        .await?;
+        let cdp = Cdp::connect(&process.ws_url).await?;
+        let version = cdp.call("Browser.getVersion", json!({}), None).await?;
+        let product = version
+            .get("product")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let major = chrome_major(product)
+            .ok_or_else(|| GfError::Chrome(format!("unrecognised Chrome version {product:?}")))?;
+        info!(product, "chrome started");
+        let actor = Actor {
+            process,
+            cdp,
+            options,
+            user_agent: reduced_user_agent(major),
+            page: None,
+            last_mint: None,
+        };
+        let (tx, rx) = mpsc::channel(16);
+        let task = tokio::spawn(actor.run(rx));
+        Ok(Self { tx, task })
+    }
+
+    async fn ask<T>(&self, make: impl FnOnce(oneshot::Sender<Result<T>>) -> Request) -> Result<T> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(make(reply))
+            .await
+            .map_err(|_| GfError::Cdp("the browser has stopped".into()))?;
+        rx.await
+            .map_err(|_| GfError::Cdp("the browser stopped mid-request".into()))?
+    }
+
+    /// A fresh reCAPTCHA token for `action`, minted on a page of `project` (any project of the
+    /// account serves). Call immediately before the request that carries it.
+    ///
+    /// # Errors
+    ///
+    /// [`GfError::SignedOut`]-style failures surface as [`GfError::Cdp`] with the page state;
+    /// see the message.
+    pub async fn mint(
+        &self,
+        project: &ProjectId,
+        action: RecaptchaAction,
+    ) -> Result<RecaptchaToken> {
+        let project = project.clone();
+        self.ask(|reply| Request::Mint {
+            project,
+            action,
+            reply,
+        })
+        .await
+    }
+
+    /// The browser's current cookies for `flow.google.com` and its user agent.
+    ///
+    /// # Errors
+    ///
+    /// [`GfError::Cdp`] when the browser cannot be read.
+    pub async fn session(&self) -> Result<Session> {
+        self.ask(|reply| Request::Session { reply }).await
+    }
+
+    /// Drop the armed page (its token was refused); the next mint opens a fresh one.
+    pub async fn discard_page(&self) {
+        // A stopped browser has no page to discard.
+        let _ = self.tx.send(Request::Discard).await;
+    }
+
+    /// Close Chrome gracefully (it then persists rotated cookies), killing it after a grace
+    /// period.
+    pub async fn shutdown(self) {
+        let (reply, rx) = oneshot::channel();
+        if self.tx.send(Request::Shutdown { reply }).await.is_ok() {
+            let _ = timeout(SHUTDOWN_GRACE * 2, rx).await;
+        }
+        if timeout(SHUTDOWN_GRACE, self.task).await.is_err() {
+            warn!("browser actor did not stop in time");
+        }
+    }
+}
+
+/// The major version in `Chrome/131.0.6778.85` or `HeadlessChrome/131.0…`.
+fn chrome_major(product: &str) -> Option<u32> {
+    product.split_once('/')?.1.split('.').next()?.parse().ok()
+}
+
+struct Page {
+    target_id: String,
+    session_id: String,
+    armed: bool,
+}
+
+struct Actor {
+    process: ChromeProcess,
+    cdp: Cdp,
+    options: BrowserOptions,
+    user_agent: String,
+    page: Option<Page>,
+    last_mint: Option<SystemTime>,
+}
+
+impl Actor {
+    async fn run(mut self, mut rx: mpsc::Receiver<Request>) {
+        while let Some(request) = rx.recv().await {
+            match request {
+                Request::Mint {
+                    project,
+                    action,
+                    reply,
+                } => {
+                    let _ = reply.send(self.mint(&project, action).await);
+                }
+                Request::Session { reply } => {
+                    let _ = reply.send(self.session().await);
+                }
+                Request::Discard => self.close_page().await,
+                Request::Shutdown { reply } => {
+                    self.shutdown().await;
+                    let _ = reply.send(());
+                    return;
+                }
+            }
+        }
+        self.shutdown().await;
+    }
+
+    async fn mint(
+        &mut self,
+        project: &ProjectId,
+        action: RecaptchaAction,
+    ) -> Result<RecaptchaToken> {
+        // Wall time on purpose: a monotonic clock may not count a system sleep.
+        let idle = self
+            .last_mint
+            .and_then(|t| SystemTime::now().duration_since(t).ok());
+        if idle.is_some_and(|d| d > REARM_AFTER) {
+            info!(
+                idle_s = idle.map(|d| d.as_secs()),
+                "re-arming the mint page after an idle gap"
+            );
+            self.close_page().await;
+        }
+        let session_id = self.armed_page(project).await?;
+        let deadline = Instant::now() + MINT_BUDGET;
+        loop {
+            match self.evaluate(&session_id, &mint_script(action)).await {
+                Ok(Value::String(token)) if !token.is_empty() => {
+                    self.last_mint = Some(SystemTime::now());
+                    debug!(action = action.as_str(), "minted");
+                    return Ok(RecaptchaToken::new(token));
+                }
+                Ok(other) => debug!(?other, "mint returned no token yet"),
+                Err(e) => debug!(error = %e, "mint not ready"),
+            }
+            if Instant::now() >= deadline {
+                return Err(GfError::Cdp(format!(
+                    "reCAPTCHA did not mint a {} token within {} s on the Flow page",
+                    action.as_str(),
+                    MINT_BUDGET.as_secs()
+                )));
+            }
+            sleep(MINT_RETRY).await;
+        }
+    }
+
+    /// The armed page's session id; opens and navigates a page when needed.
+    async fn armed_page(&mut self, project: &ProjectId) -> Result<String> {
+        if self.page.as_ref().is_none_or(|p| !p.armed) {
+            let page = match self.page.take() {
+                Some(page) => page,
+                None => self.open_page().await?,
+            };
+            let url = format!("{ORIGIN}/project/{project}");
+            let reply = self
+                .cdp
+                .call(
+                    "Page.navigate",
+                    json!({ "url": url }),
+                    Some(&page.session_id),
+                )
+                .await?;
+            if let Some(error) = reply
+                .get("errorText")
+                .and_then(Value::as_str)
+                .filter(|e| !e.is_empty())
+            {
+                self.page = Some(page);
+                return Err(GfError::Network(format!(
+                    "navigating to Flow failed: {error}"
+                )));
+            }
+            self.wait_loaded(&page.session_id).await?;
+            let href = self.evaluate(&page.session_id, "location.href").await?;
+            let href = href.as_str().unwrap_or_default().to_owned();
+            if !href.starts_with(&format!("{ORIGIN}/")) {
+                self.page = Some(page);
+                return Err(if href.contains("accounts.google.com") {
+                    GfError::Cdp(
+                        "Flow redirected to Google sign-in: the profile is signed out (run `gf \
+                         auth login`)"
+                            .into(),
+                    )
+                } else {
+                    GfError::Cdp(format!(
+                        "Flow did not open on {ORIGIN} (landed on another host); this account is \
+                         not served by flow.google.com"
+                    ))
+                });
+            }
+            self.page = Some(Page {
+                armed: true,
+                ..page
+            });
+        }
+        self.page
+            .as_ref()
+            .map(|p| p.session_id.clone())
+            .ok_or_else(|| GfError::Cdp("no page".into()))
+    }
+
+    async fn open_page(&self) -> Result<Page> {
+        let target = self
+            .cdp
+            .call("Target.createTarget", json!({ "url": "about:blank" }), None)
+            .await?;
+        let target_id = string_field(&target, "targetId")?;
+        let attached = self
+            .cdp
+            .call(
+                "Target.attachToTarget",
+                json!({ "targetId": target_id, "flatten": true }),
+                None,
+            )
+            .await?;
+        let session_id = string_field(&attached, "sessionId")?;
+        Ok(Page {
+            target_id,
+            session_id,
+            armed: false,
+        })
+    }
+
+    async fn wait_loaded(&self, session_id: &str) -> Result<()> {
+        let deadline = Instant::now() + self.options.navigation_timeout;
+        loop {
+            if let Ok(Value::String(state)) = self.evaluate(session_id, "document.readyState").await
+                && state != "loading"
+            {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(GfError::Network(format!(
+                    "Flow did not load within {} s",
+                    self.options.navigation_timeout.as_secs()
+                )));
+            }
+            sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    async fn evaluate(&self, session_id: &str, expression: &str) -> Result<Value> {
+        let reply = self
+            .cdp
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }),
+                Some(session_id),
+            )
+            .await?;
+        if let Some(details) = reply.get("exceptionDetails") {
+            let text = details
+                .pointer("/exception/description")
+                .or_else(|| details.get("text"));
+            return Err(GfError::Cdp(format!(
+                "page script failed: {}",
+                text.and_then(Value::as_str).unwrap_or("exception")
+            )));
+        }
+        Ok(reply
+            .pointer("/result/value")
+            .cloned()
+            .unwrap_or(Value::Null))
+    }
+
+    async fn session(&self) -> Result<Session> {
+        let reply = self.cdp.call("Storage.getCookies", json!({}), None).await?;
+        let cookies: Vec<BrowserCookie> = reply
+            .get("cookies")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|e| GfError::Cdp(format!("reading cookies: {e}")))?
+            .unwrap_or_default();
+        Session::from_cookies(&cookies, self.user_agent.clone()).ok_or_else(|| GfError::SignedOut {
+            profile: self.options.profile.clone(),
+        })
+    }
+
+    async fn close_page(&mut self) {
+        if let Some(page) = self.page.take() {
+            let _ = self
+                .cdp
+                .call(
+                    "Target.closeTarget",
+                    json!({ "targetId": page.target_id }),
+                    None,
+                )
+                .await;
+        }
+        self.last_mint = None;
+    }
+
+    async fn shutdown(&mut self) {
+        if !self.cdp.is_closed() {
+            let _ = self.cdp.call("Browser.close", json!({}), None).await;
+        }
+        if timeout(SHUTDOWN_GRACE, self.process.child.wait())
+            .await
+            .is_err()
+        {
+            warn!("chrome did not exit in time; killing it");
+            let _ = self.process.child.kill().await;
+        }
+    }
+}
+
+fn string_field(value: &Value, key: &str) -> Result<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| GfError::Cdp(format!("DevTools reply without {key}")))
+}
+
+/// The page script: find the Enterprise site key in the page's script tag, then execute.
+fn mint_script(action: RecaptchaAction) -> String {
+    format!(
+        r#"(async () => {{
+  const tag = document.querySelector('script[src*="recaptcha/enterprise.js"]');
+  const match = tag && (tag.getAttribute('src') || '').match(/[?&]render=([^&]+)/);
+  if (!match) throw new Error('reCAPTCHA Enterprise script not loaded yet');
+  if (typeof grecaptcha === 'undefined' || !grecaptcha.enterprise) throw new Error('grecaptcha.enterprise not ready');
+  return await new Promise((resolve, reject) => grecaptcha.enterprise.ready(() =>
+    grecaptcha.enterprise.execute(match[1], {{ action: '{}' }}).then(resolve, reject)));
+}})()"#,
+        action.as_str()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_should_read_chrome_major_version() {
+        assert_eq!(chrome_major("Chrome/131.0.6778.85"), Some(131));
+        assert_eq!(chrome_major("HeadlessChrome/142.0.1.2"), Some(142));
+        assert_eq!(chrome_major("Firefox"), None);
+    }
+
+    #[test]
+    fn test_should_embed_action_in_mint_script() {
+        assert!(
+            mint_script(RecaptchaAction::VideoGeneration).contains("action: 'VIDEO_GENERATION'")
+        );
+    }
+}

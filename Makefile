@@ -4,6 +4,30 @@ build:
 test:
 	@cargo nextest run --all-features
 
+# Tests that start the locally installed Google Chrome (no Google account involved).
+test-live:
+	@cargo test -p gf-core --test chrome -- --ignored
+
+fmt:
+	@cargo +nightly fmt
+
+lint:
+	@cargo clippy --workspace --all-targets -- -D warnings
+
+lint-pedantic:
+	@cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic
+
+# The full Rust gate: build, test, format check, lint.
+check: build test lint
+	@cargo +nightly fmt -- --check
+
+audit:
+	@cargo audit
+	@cargo deny check
+
+install:
+	@cargo install --path apps/cli --locked
+
 check-agent-sync:
 	@cmp -s CLAUDE.md AGENTS.md || { \
 		echo "AGENTS.md must stay in sync with CLAUDE.md"; \
@@ -30,4 +54,4 @@ release:
 update-submodule:
 	@git submodule update --init --recursive --remote
 
-.PHONY: build test check-agent-sync release update-submodule
+.PHONY: build test test-live fmt lint lint-pedantic check audit install check-agent-sync release update-submodule

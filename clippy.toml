@@ -28,3 +28,9 @@ disallowed-methods = [
     { path = "std::fs::symlink_metadata", replacement = "tokio::fs::symlink_metadata" },
     { path = "std::fs::write", replacement = "tokio::fs::write" },
 ]
+
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+doc-valid-idents = ["DevTools", "WebSocket", "JavaScript", "HTrJv", ".."]

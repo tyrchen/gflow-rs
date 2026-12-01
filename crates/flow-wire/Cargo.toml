@@ -1,0 +1,25 @@
+[package]
+name = "flow-wire"
+description = "Pure codec for Google Flow's batchexecute protocol: request frames, reply envelopes, generation records and RPC payloads."
+categories = ["encoding", "web-programming"]
+keywords = ["google-flow", "batchexecute", "veo"]
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+documentation.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+base64.workspace = true
+form_urlencoded.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rstest.workspace = true
+
+[lints]
+workspace = true

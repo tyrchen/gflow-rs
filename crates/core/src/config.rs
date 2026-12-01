@@ -1,0 +1,196 @@
+//! Runtime configuration: `config.yaml`, overridden by `GF_CONFIG_*` environment variables
+//! (`GF_CONFIG_OUTPUT_DIR`, `GF_CONFIG_POLL_INTERVAL_SECS`, …).
+//!
+//! ```yaml
+//! outputDir: ./gf-out
+//! chromePath: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+//! httpTimeoutSecs: 120
+//! pollIntervalSecs: 5
+//! ```
+
+use std::{path::PathBuf, time::Duration};
+
+use serde::Deserialize;
+
+use crate::{GfError, Result, paths::Layout};
+
+/// gf's settings.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct Config {
+    /// Where single commands write their results.
+    pub output_dir: PathBuf,
+    /// The Chrome binary; found automatically when unset.
+    pub chrome_path: Option<PathBuf>,
+    /// Timeout of one HTTP request (a synchronous image generation takes about 20 s).
+    pub http_timeout_secs: u64,
+    /// Interval between status polls (Flow's own app polls every 5 s).
+    pub poll_interval_secs: u64,
+    /// How long one Chrome navigation may take.
+    pub navigation_timeout_secs: u64,
+    /// An HTTP(S) proxy (`http://127.0.0.1:7890`) used by **both** Chrome and the HTTP client, so
+    /// the token and the request leave by the same route. Unset: both connect directly (Chrome
+    /// ignores the system proxy).
+    pub proxy: Option<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            output_dir: PathBuf::from("gf-out"),
+            chrome_path: None,
+            http_timeout_secs: 120,
+            poll_interval_secs: 5,
+            navigation_timeout_secs: 45,
+            proxy: None,
+        }
+    }
+}
+
+impl Config {
+    /// Load `layout.config_file` (when it exists) and `GF_CONFIG_*` overrides.
+    ///
+    /// # Errors
+    ///
+    /// [`GfError::Usage`] for an unreadable file, an unknown key or an out-of-range value.
+    pub fn load(layout: &Layout) -> Result<Self> {
+        let settings = config::Config::builder()
+            .add_source(
+                config::File::from(layout.config_file.clone())
+                    .format(config::FileFormat::Yaml)
+                    .required(false),
+            )
+            .add_source(
+                config::Environment::with_prefix("GF_CONFIG")
+                    .convert_case(config::Case::Camel)
+                    .try_parsing(true),
+            )
+            .build()
+            .map_err(|e| GfError::Usage(format!("configuration: {e}")))?;
+        let cfg: Self = settings
+            .try_deserialize()
+            .map_err(|e| GfError::Usage(format!("configuration: {e}")))?;
+        cfg.validate()
+    }
+
+    fn validate(self) -> Result<Self> {
+        let in_range = |v: u64, lo: u64, hi: u64, name: &str| {
+            if (lo..=hi).contains(&v) {
+                Ok(())
+            } else {
+                Err(GfError::Usage(format!(
+                    "{name} must be in {lo}..={hi}, got {v}"
+                )))
+            }
+        };
+        in_range(self.http_timeout_secs, 10, 600, "httpTimeoutSecs")?;
+        in_range(self.poll_interval_secs, 1, 60, "pollIntervalSecs")?;
+        in_range(
+            self.navigation_timeout_secs,
+            5,
+            300,
+            "navigationTimeoutSecs",
+        )?;
+        if let Some(proxy) = &self.proxy {
+            validate_proxy(proxy)?;
+        }
+        Ok(self)
+    }
+
+    /// [`Self::http_timeout_secs`] as a duration.
+    #[must_use]
+    pub const fn http_timeout(&self) -> Duration {
+        Duration::from_secs(self.http_timeout_secs)
+    }
+
+    /// [`Self::poll_interval_secs`] as a duration.
+    #[must_use]
+    pub const fn poll_interval(&self) -> Duration {
+        Duration::from_secs(self.poll_interval_secs)
+    }
+
+    /// [`Self::navigation_timeout_secs`] as a duration.
+    #[must_use]
+    pub const fn navigation_timeout(&self) -> Duration {
+        Duration::from_secs(self.navigation_timeout_secs)
+    }
+}
+
+/// `http://host:port` or `https://host:port`, nothing else (no credentials, no path).
+fn validate_proxy(proxy: &str) -> Result<()> {
+    let invalid = || {
+        GfError::Usage(format!(
+            "proxy must look like http://host:port, got {proxy:?}"
+        ))
+    };
+    let rest = proxy
+        .strip_prefix("http://")
+        .or_else(|| proxy.strip_prefix("https://"))
+        .ok_or_else(invalid)?;
+    let (host, port) = rest
+        .trim_end_matches('/')
+        .rsplit_once(':')
+        .ok_or_else(invalid)?;
+    let host_ok = !host.is_empty()
+        && host.len() <= 253
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'[' | b']' | b':'));
+    if host_ok && port.parse::<u16>().is_ok_and(|p| p > 0) {
+        Ok(())
+    } else {
+        Err(invalid())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_should_load_yaml_and_reject_unknown_keys() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let layout = Layout {
+            data_dir: dir.path().into(),
+            config_file: dir.path().join("config.yaml"),
+        };
+        tokio::fs::write(
+            &layout.config_file,
+            "outputDir: /tmp/x\npollIntervalSecs: 7\n",
+        )
+        .await
+        .expect("write");
+        let cfg = Config::load(&layout).expect("load");
+        assert_eq!(cfg.output_dir, PathBuf::from("/tmp/x"));
+        assert_eq!(cfg.poll_interval_secs, 7);
+        tokio::fs::write(&layout.config_file, "bogus: 1\n")
+            .await
+            .expect("write");
+        assert!(matches!(Config::load(&layout), Err(GfError::Usage(_))));
+    }
+
+    #[test]
+    fn test_should_validate_proxy() {
+        assert!(validate_proxy("http://127.0.0.1:7890").is_ok());
+        assert!(validate_proxy("https://proxy.local:8443/").is_ok());
+        for bad in [
+            "socks5://h:1",
+            "http://user:pw@h:1",
+            "http://h",
+            "http://h:0",
+            "h:80",
+            "http://h:80/x",
+        ] {
+            assert!(validate_proxy(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn test_should_reject_out_of_range_values() {
+        let cfg = Config {
+            poll_interval_secs: 0,
+            ..Config::default()
+        };
+        assert!(cfg.validate().is_err());
+    }
+}

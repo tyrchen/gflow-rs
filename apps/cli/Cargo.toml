@@ -1,0 +1,30 @@
+[package]
+name = "gf"
+description = "gf: make videos with your Google Flow credits from the terminal."
+categories = ["command-line-utilities", "multimedia::video"]
+keywords = ["google-flow", "veo", "cli"]
+readme = "../../README.md"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+documentation.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "gf"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+flow-wire.workspace = true
+gf-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
