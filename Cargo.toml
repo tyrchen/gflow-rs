@@ -48,3 +48,9 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 # workspace crates
 flow-wire = { path = "crates/flow-wire" }
 gf-core = { path = "crates/core" }
+
+[workspace.metadata.release]
+# One version and one tag (v0.1.0) for the whole workspace; nothing is published to crates.io.
+shared-version = true
+tag-name = "v{{version}}"
+publish = false
