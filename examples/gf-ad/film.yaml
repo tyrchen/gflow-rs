@@ -1,0 +1,79 @@
+# A 40-second commercial for gf, made with gf.
+schema: 1
+title: "One File"
+output:
+  aspect: "16:9"
+  upscale: true             # free 1080p of every clip before the cut
+defaults:
+  model: omni-1.2
+  resolution: 720p
+  duration: 6
+  candidates: 3
+style:
+  look: "high-end commercial photography, controlled contrast, soft haze in the air, shallow depth of field, rich deep blacks"
+  palette: "deep teal shadows, warm amber practical lights, a single accent of crimson"
+  avoid: "text, letters, logo, watermark, signage, letterbox bars, border, vignette"
+  frameLock: true
+cast:
+  - id: maker
+    sheet: "a man with short black hair, a neat short beard and calm, focused dark eyes"
+    wardrobe: "plain charcoal crew-neck sweater, no print"
+  - id: lin
+    sheet: "a woman with a sleek black bob haircut, strong cheekbones and a steady gaze"
+    wardrobe: "long plain crimson wool coat over a black turtleneck, no print"
+sets:
+  - id: studio
+    anchor: "a quiet home studio at night, a wooden desk facing a tall window on the right, blurred city lights beyond the glass, one brass desk lamp on the desk, a dark laptop on the desk"
+    geometry: "desk screen-left, tall window screen-right, the brass desk lamp is the warm key light, the city glow is the cool fill"
+    angles:
+      desk: "close view across the desk surface under the brass lamp, laptop keyboard in the foreground"
+      window: "view along the desk toward the tall rain-streaked window, the laptop on the desk in the foreground"
+  - id: street
+    anchor: "an empty narrow city street at night after rain, wet asphalt with long colored reflections, shop windows glowing teal and amber on both sides, no signs"
+    geometry: "street runs straight away from camera, teal-lit windows screen-left, amber-lit windows screen-right"
+    angles:
+      close: "tight view at head height in the middle of the street, colored window light blurred behind"
+  - id: coast
+    anchor: "a coastal cliff road at dawn, a low stone wall along the edge, calm grey-blue sea far below, pale gold light on the horizon"
+    geometry: "sea and horizon screen-right, road and stone wall run from screen-left into the distance, the low sun is the key light"
+shots:
+  - id: s01
+    set: studio
+    cast: [maker]
+    action: "the maker sits at the desk, the laptop screen faces away from us and lights his face in soft blue, rain runs down the window behind"
+    camera: "locked-off, very slow push-in"
+  - id: s02
+    set: studio/desk
+    cast: [maker]
+    action: "his hands type steadily on the dark laptop keyboard under the warm lamp light, the keys soft and out of focus"
+    camera: "locked-off close-up"
+    duration: 5
+  - id: s03
+    set: street
+    cast: [lin]
+    action: "Lin walks slowly toward us down the middle of the wet street, colored reflections ripple under each step"
+    camera: "locked-off, very slow pull-back"
+  - id: s04
+    set: street/close
+    cast: [lin]
+    action: "Lin stops, lifts her face toward the sky, fine rain falls across the colored light on her face"
+    camera: "locked-off, very slow push-in"
+    duration: 5
+  - id: s05
+    set: coast
+    cast: [lin]
+    action: "Lin stands by the low stone wall, the wind moves her crimson coat, she turns her head toward the sea and the dawn light"
+    camera: "slow, steady sideways glide to the right"
+  - id: s06
+    set: studio/desk
+    cast: [maker]
+    action: "the maker leans back from the laptop, soft shifting light from the screen plays across his face, and he smiles"
+    camera: "locked-off"
+  - id: s07
+    set: studio/window
+    action: "the laptop rests on the desk, rain runs slowly down the window, the city lights glow and blur beyond the glass"
+    camera: "locked-off, very slow push-in"
+audio:
+  clipAudio: true
+captions:
+  burn: false
