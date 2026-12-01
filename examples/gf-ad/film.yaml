@@ -1,4 +1,7 @@
-# A 40-second commercial for gf, made with gf.
+# A 40-second commercial for gf, made with gf (7 shots, omni-1.2 720p, 120 credits).
+# vo.wav and music.wav are made locally and not committed: the narration with itts (one line
+# per shot, placed with ffmpeg adelay), the bed with an ffmpeg aevalsrc chord. Drop the two
+# audio keys below to cut with the clips' own sound only.
 schema: 1
 title: "One File"
 output:
@@ -75,5 +78,9 @@ shots:
     camera: "locked-off, very slow push-in"
 audio:
   clipAudio: true
+  voiceover: vo.wav          # itts narration, placed per shot
+  music: music.wav           # an ambient pad synthesized with ffmpeg
+  musicVolume: 0.5
+  duck: true
 captions:
   burn: false

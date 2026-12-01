@@ -1,6 +1,8 @@
 /target
 .vscode
-/gf-out
+gf-out/
 gf-capture*.jsonl
 gf-catalog*.json
 *.film/
+# locally produced audio of the examples (narration, music beds)
+examples/**/*.wav
