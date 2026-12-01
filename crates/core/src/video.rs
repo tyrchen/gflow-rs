@@ -9,17 +9,18 @@
 use std::{fmt, str::FromStr};
 
 use flow_wire::rpc::{ModelFamily, VideoAspect, find_usage};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{GfError, Result};
 
 /// A video model gf drives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum VideoModel {
     /// Omni 1.2 Flash (`macaron_cookie`): 3–15 s, 360p or 720p.
+    #[serde(rename = "omni-1.2", alias = "omni")]
     Omni12,
     /// Veo 3.1 Lite (`veo_3_1_lite`): 4, 6 or 8 s at 720p.
+    #[serde(rename = "veo-lite", alias = "lite")]
     VeoLite,
 }
 
@@ -55,7 +56,7 @@ impl FromStr for VideoModel {
 }
 
 /// Output resolution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Resolution {
     /// 720p (Omni at 3 credits a second, Veo Lite's only resolution).
     #[serde(rename = "720p")]
@@ -94,7 +95,7 @@ pub struct VideoSpec {
 }
 
 /// What a request will cost.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Quote {
     /// The wire key sent.

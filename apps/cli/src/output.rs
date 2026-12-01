@@ -43,19 +43,38 @@ impl Output {
         }
     }
 
+    /// Report a failure together with what was done before it: in JSON the failure document
+    /// gains `key`; otherwise `human` is printed on stderr before the error.
+    pub fn fail_with<T: Serialize>(
+        self,
+        error: &GfError,
+        key: &str,
+        value: &T,
+        human: impl FnOnce() -> String,
+    ) {
+        if self.json {
+            let mut doc = fail_document(error);
+            if let (Some(obj), Ok(extra)) = (doc.as_object_mut(), serde_json::to_value(value)) {
+                obj.insert(key.to_owned(), extra);
+            }
+            let _ = writeln!(
+                std::io::stdout().lock(),
+                "{}",
+                serde_json::to_string_pretty(&doc).unwrap_or_default()
+            );
+        } else {
+            let text = human();
+            if !text.is_empty() {
+                let _ = writeln!(std::io::stderr().lock(), "{text}");
+            }
+            self.fail(error);
+        }
+    }
+
     /// Report a failure.
     pub fn fail(self, error: &GfError) {
         if self.json {
-            let doc = json!({
-                "status": "fail",
-                "error": {
-                    "class": error.class(),
-                    "message": error.to_string(),
-                    "charged": error.charged(),
-                    "nextAction": error.next_action(),
-                    "exitCode": error.exit_code(),
-                }
-            });
+            let doc = fail_document(error);
             let _ = writeln!(
                 std::io::stdout().lock(),
                 "{}",
@@ -72,6 +91,24 @@ impl Output {
             }
         }
     }
+}
+
+/// The JSON failure document: `{"status":"fail","error":{class, message, charged, nextAction,
+/// exitCode, …details}}`.
+pub fn fail_document(error: &GfError) -> serde_json::Value {
+    let mut detail = json!({
+        "class": error.class(),
+        "message": error.to_string(),
+        "charged": error.charged(),
+        "nextAction": error.next_action(),
+        "exitCode": error.exit_code(),
+    });
+    if let (Some(obj), Some(serde_json::Value::Object(extra))) =
+        (detail.as_object_mut(), error.details())
+    {
+        obj.extend(extra);
+    }
+    json!({ "status": "fail", "error": detail })
 }
 
 /// Render rows as an aligned text table.
@@ -97,4 +134,34 @@ pub fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
     let mut out = vec![line(headers.iter().map(|h| (*h).to_owned()).collect())];
     out.extend(rows.iter().map(|r| line(r.clone())));
     out.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_should_render_the_failure_contract() {
+        let doc = fail_document(&GfError::StillRunning {
+            record_id: "W".into(),
+            project: "P".into(),
+        });
+        assert_eq!(doc["status"], "fail");
+        let error = &doc["error"];
+        assert_eq!(error["class"], "stillRunning");
+        assert_eq!(error["charged"], "yes");
+        assert_eq!(error["nextAction"], "wait");
+        assert_eq!(error["exitCode"], 4);
+        assert_eq!(error["recordId"], "W");
+        assert_eq!(error["project"], "P");
+        let plain = fail_document(&GfError::Usage("bad".into()));
+        assert_eq!(plain["error"]["class"], "usage");
+        assert_eq!(plain["error"]["nextAction"], "fixInput");
+    }
+
+    #[test]
+    fn test_should_align_tables() {
+        let t = table(&["A", "BB"], &[vec!["xyz".into(), "1".into()]]);
+        assert_eq!(t, "A    BB\nxyz  1");
+    }
 }

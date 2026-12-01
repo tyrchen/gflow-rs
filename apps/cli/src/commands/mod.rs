@@ -3,13 +3,14 @@
 mod account;
 mod auth;
 mod dev;
+mod film;
 mod image;
 mod project;
 mod video;
 
 use flow_wire::ProjectId;
 use gf_core::{
-    Result,
+    GfError, Result,
     config::Config,
     flow::Flow,
     paths::Layout,
@@ -47,7 +48,22 @@ impl Context<'_> {
     }
 }
 
-pub async fn run(cli: Cli, out: &Output) -> Result<()> {
+/// How a command failed.
+#[derive(Debug)]
+pub enum Exit {
+    /// Not reported yet.
+    Failed(GfError),
+    /// Already reported, with what was done before it (`Output::fail_with`).
+    Reported(GfError),
+}
+
+impl From<GfError> for Exit {
+    fn from(e: GfError) -> Self {
+        Self::Failed(e)
+    }
+}
+
+pub async fn run(cli: Cli, out: &Output) -> Result<(), Exit> {
     let layout = Layout::from_env()?;
     let config = Config::load(&layout)?;
     let ctx = Context {
@@ -57,7 +73,8 @@ pub async fn run(cli: Cli, out: &Output) -> Result<()> {
         profile_arg: cli.profile,
         out,
     };
-    match cli.command {
+    let outcome = match cli.command {
+        Command::Film(cmd) => return film::run(&ctx, cmd).await,
         Command::Auth(cmd) => auth::run(&ctx, cmd).await,
         Command::Credits => account::credits(&ctx).await,
         Command::Models => account::models(&ctx).await,
@@ -65,9 +82,11 @@ pub async fn run(cli: Cli, out: &Output) -> Result<()> {
         Command::Upload(args) => image::upload(&ctx, args).await,
         Command::Image(cmd) => image::run(&ctx, cmd).await,
         Command::Video(cmd) => video::run(&ctx, cmd).await,
+        Command::Qa { path, out } => film::qa(&ctx, &path, out).await,
         Command::Ledger { lines } => account::ledger(&ctx, usize::from(lines)).await,
         Command::Dev(cmd) => dev::run(&ctx, cmd).await,
-    }
+    };
+    outcome.map_err(Exit::from)
 }
 
 /// Run `op` on a connection and always stop its browser afterwards.

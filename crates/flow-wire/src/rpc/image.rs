@@ -100,6 +100,18 @@ pub enum ImageAspect {
 }
 
 impl ImageAspect {
+    /// The ratio as written on the command line.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Square => "1:1",
+            Self::Portrait => "9:16",
+            Self::Landscape => "16:9",
+            Self::Portrait34 => "3:4",
+            Self::Landscape43 => "4:3",
+        }
+    }
+
     const fn wire(self) -> u8 {
         match self {
             Self::Square => 1,
@@ -128,6 +140,10 @@ impl FromStr for ImageAspect {
     }
 }
 
+/// Most references measured in one Nano Banana 2.1 request: two on 2026-12-01 (`gf image gen`),
+/// three the same day (a character, a set angle and a prop composed into one film keyframe).
+pub const MEASURED_NANO2_REFERENCES: usize = 3;
+
 /// An in-project image used as a reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageReference {
@@ -154,15 +170,14 @@ pub struct ImageRequest {
 
 impl ImageRequest {
     /// Whether every slot of this request was measured on the live service: Nano Banana 2.1
-    /// with any aspect, 1–4 images and at most two references (one chip segment each, measured
-    /// 2026-12-01); the other models only as
-    /// portrait text-to-image with one image.
+    /// with any aspect, 1–4 images and at most [`MEASURED_NANO2_REFERENCES`] references (one
+    /// chip segment each); the other models only as portrait text-to-image with one image.
     #[must_use]
     pub fn is_measured(&self) -> bool {
         let count_ok = (1..=4).contains(&self.seeds.len());
         count_ok
             && match self.model {
-                ImageModel::Nano2 => self.references.len() <= 2,
+                ImageModel::Nano2 => self.references.len() <= MEASURED_NANO2_REFERENCES,
                 ImageModel::NanoPro | ImageModel::Nano2Lite => {
                     self.aspect == ImageAspect::Portrait
                         && self.seeds.len() == 1

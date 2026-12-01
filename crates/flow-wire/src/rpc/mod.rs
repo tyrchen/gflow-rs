@@ -26,7 +26,8 @@ pub use catalog::{CivilDate, ModelFamily, Usage, find_usage, model_catalog, pars
 pub use common::{RecaptchaAction, RecaptchaToken, new_request_id};
 pub use credits::{Credits, credits};
 pub use image::{
-    ImageAspect, ImageModel, ImageRecord, ImageReference, ImageRequest, image_records,
+    ImageAspect, ImageModel, ImageRecord, ImageReference, ImageRequest, MEASURED_NANO2_REFERENCES,
+    image_records,
 };
 pub use media::{poll_status, project_contents, read_media};
 pub use project::{

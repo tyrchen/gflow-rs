@@ -1,6 +1,9 @@
 //! Media downloads from Flow's signed URLs, and atomic saving.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use flow_wire::rpc::UploadMime;
 use reqwest::{Client, Url};
@@ -14,6 +17,9 @@ const ALLOWED_HOST_SUFFIXES: [&str; 4] = [
     "googleapis.com",
     "google.com",
 ];
+
+/// How long one media download may take (a clip is tens of MB; links can be slow).
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Largest image gf will download.
 pub const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
@@ -54,6 +60,7 @@ pub async fn fetch(
     }
     let mut response = http
         .get(url)
+        .timeout(DOWNLOAD_TIMEOUT)
         .send()
         .await
         .map_err(|e| GfError::Download(format!("request failed: {}", e.without_url())))?;

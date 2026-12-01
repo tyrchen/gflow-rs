@@ -2,7 +2,7 @@
 
 use std::str::FromStr;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::common::{RecaptchaToken, project_context};
@@ -12,7 +12,7 @@ use crate::{CropBox, MediaId, ProjectId, RpcCall, WorkflowId};
 pub const UPSAMPLER_1080P: &str = "veo_3_1_upsampler_1080p";
 
 /// Video aspect ratio; the wire's aspect slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum VideoAspect {
     /// 9:16 (slot 1).

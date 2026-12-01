@@ -64,7 +64,6 @@ enum Request {
     Session {
         reply: oneshot::Sender<Result<Session>>,
     },
-    Discard,
     Shutdown {
         reply: oneshot::Sender<()>,
     },
@@ -75,6 +74,8 @@ enum Request {
 pub struct BrowserHandle {
     tx: mpsc::Sender<Request>,
     task: JoinHandle<()>,
+    /// The actor's DevTools connection, watched for Chrome dying under it.
+    cdp: Cdp,
 }
 
 impl BrowserHandle {
@@ -101,6 +102,7 @@ impl BrowserHandle {
         let major = chrome_major(product)
             .ok_or_else(|| GfError::Chrome(format!("unrecognised Chrome version {product:?}")))?;
         info!(product, "chrome started");
+        let watch = cdp.clone();
         let actor = Actor {
             process,
             cdp,
@@ -111,7 +113,11 @@ impl BrowserHandle {
         };
         let (tx, rx) = mpsc::channel(16);
         let task = tokio::spawn(actor.run(rx));
-        Ok(Self { tx, task })
+        Ok(Self {
+            tx,
+            task,
+            cdp: watch,
+        })
     }
 
     async fn ask<T>(&self, make: impl FnOnce(oneshot::Sender<Result<T>>) -> Request) -> Result<T> {
@@ -129,8 +135,8 @@ impl BrowserHandle {
     ///
     /// # Errors
     ///
-    /// [`GfError::SignedOut`]-style failures surface as [`GfError::Cdp`] with the page state;
-    /// see the message.
+    /// [`GfError::SignedOut`] when Flow redirects to Google sign-in; [`GfError::Cdp`] or
+    /// [`GfError::Network`] when the page cannot be loaded or does not mint in time.
     pub async fn mint(
         &self,
         project: &ProjectId,
@@ -154,21 +160,23 @@ impl BrowserHandle {
         self.ask(|reply| Request::Session { reply }).await
     }
 
-    /// Drop the armed page (its token was refused); the next mint opens a fresh one.
-    pub async fn discard_page(&self) {
-        // A stopped browser has no page to discard.
-        let _ = self.tx.send(Request::Discard).await;
+    /// Whether the actor and its Chrome are still running (a crashed Chrome ends the actor).
+    #[must_use]
+    pub fn is_alive(&self) -> bool {
+        !self.tx.is_closed() && !self.task.is_finished() && !self.cdp.is_closed()
     }
 
     /// Close Chrome gracefully (it then persists rotated cookies), killing it after a grace
-    /// period.
+    /// period. An actor that does not stop in time is aborted, which kills its Chrome.
     pub async fn shutdown(self) {
         let (reply, rx) = oneshot::channel();
         if self.tx.send(Request::Shutdown { reply }).await.is_ok() {
             let _ = timeout(SHUTDOWN_GRACE * 2, rx).await;
         }
-        if timeout(SHUTDOWN_GRACE, self.task).await.is_err() {
-            warn!("browser actor did not stop in time");
+        let mut task = self.task;
+        if timeout(SHUTDOWN_GRACE, &mut task).await.is_err() {
+            warn!("browser actor did not stop in time; aborting it");
+            task.abort();
         }
     }
 }
@@ -207,7 +215,6 @@ impl Actor {
                 Request::Session { reply } => {
                     let _ = reply.send(self.session().await);
                 }
-                Request::Discard => self.close_page().await,
                 Request::Shutdown { reply } => {
                     self.shutdown().await;
                     let _ = reply.send(());
@@ -234,10 +241,20 @@ impl Actor {
             );
             self.close_page().await;
         }
-        let session_id = self.armed_page(project).await?;
+        let session_id = match self.armed_page(project).await {
+            Ok(id) => id,
+            Err(e) => {
+                self.close_page().await;
+                return Err(e);
+            }
+        };
         let deadline = Instant::now() + MINT_BUDGET;
         loop {
-            match self.evaluate(&session_id, &mint_script(action)).await {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let attempt = timeout(remaining, self.evaluate(&session_id, &mint_script(action)))
+                .await
+                .unwrap_or_else(|_| Err(GfError::Cdp("mint timed out".into())));
+            match attempt {
                 Ok(Value::String(token)) if !token.is_empty() => {
                     self.last_mint = Some(SystemTime::now());
                     debug!(action = action.as_str(), "minted");
@@ -247,6 +264,8 @@ impl Actor {
                 Err(e) => debug!(error = %e, "mint not ready"),
             }
             if Instant::now() >= deadline {
+                // A page that cannot mint stays broken: start the next mint on a fresh one.
+                self.close_page().await;
                 return Err(GfError::Cdp(format!(
                     "reCAPTCHA did not mint a {} token within {} s on the Flow page",
                     action.as_str(),
@@ -289,11 +308,9 @@ impl Actor {
             if !href.starts_with(&format!("{ORIGIN}/")) {
                 self.page = Some(page);
                 return Err(if href.contains("accounts.google.com") {
-                    GfError::Cdp(
-                        "Flow redirected to Google sign-in: the profile is signed out (run `gf \
-                         auth login`)"
-                            .into(),
-                    )
+                    GfError::SignedOut {
+                        profile: self.options.profile.clone(),
+                    }
                 } else {
                     GfError::Cdp(format!(
                         "Flow did not open on {ORIGIN} (landed on another host); this account is \

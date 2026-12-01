@@ -118,3 +118,31 @@ gf dev capture --out gf-capture.jsonl
 - **定价档位 = `nzlxg[3]`**：本账号为 3；Veo Lite 实扣 5（档位 1/2 是 10），与目录一致。每次实扣都等于目录估价。
 - **单个 `INVALID_ARGUMENT` 错误帧、且没有生成记录 = 未扣费**：三次被拒全部实测余额不变，因此归为 `Rejected`（退出码 14，`charged: no`），仍然不重发。
 - 未测：Veo Lite 4/6 s（`veo_3_1_*_s_lite_{4,6}s`，只对档位 3 开放），默认按未实测拒绝发送，需要 `--allow-unmeasured`。
+
+### M3 实测（2026-12-01，共花费 135 积分：25031 → 24896）
+
+样片 `Night Shift`：6 个镜头、45 秒、16:9、Omni 1.2 720p，1 个人物、1 个场景（2 个机位）、1 个道具。
+
+| 阶段 | 结果 |
+|---|---|
+| plate + 关键帧（11 次图片请求、17 张图） | 约 5 分钟；同一个人物、同一个餐馆、服装一致 |
+| 3 张参考图的关键帧（人物 + 机位 + 道具） | 通过（s03、s05），据此把 Nano Banana 2.1 的实测参考图上限从 2 提到 3 |
+| 试片 `--shots s01`（8 s） | 47 秒渲染完成，实扣 24 = 估价 |
+| 其余 5 段，`--timeout 10` 故意中断 | 5 段已提交；s02 未完成，退出码 4，状态 `submitted` |
+| 重跑 `--through cut` | 只等待 s02，**没有重发**（账本 5 个 pending 对 5 段）；剪辑 + QA 约 10 秒 |
+| 成片 | 1280×720、24 fps、45.000 s；AAC；字幕为 `mov_text` 轨（本机 ffmpeg 无 libass） |
+| 成片 QA | 6 项全部通过：avGap 0.000 s、audioStart +0 ms、−35.4 dB、motion p10 0.22、无黑边、首尾无黑帧 |
+| 人工看联系表 | 无身份互换、无服装变化、无越轴、无凭空出现的物体；s04 有一帧车灯光晕（剧本里写的车灯） |
+
+结论：
+
+- **Flow 在接受请求时立即扣费**：连续 5 次提交前读到的余额依次正好少一个估价。原先在完成时用"提交前余额 − 完成后余额"结算，
+  并发提交时会把后续提交也算进来；改为接受后立即读余额，按这个差值记实扣。
+- 6 段片段提交是串行的（每段铸 token 约 15–20 秒），渲染在 Flow 端并行；6 段 720p 从第一次提交到全部完成约 2 分钟。
+
+### M4 实测（2026-12-01）
+
+- **照着 README 从零做一部样片**：新目录里依次 `film init` → `lint && plan` → `run` → `pick` → `--shots s01` 试片 → `--through cut`。3 个镜头、12 秒、360p，共 12 积分（24896 → 24884），等于报价；两段并发提交的片段在账本里各记 4（修复前会记成累加值）。成片 QA 6 项全过。
+- **人工审片发现的问题**：s02 只有道具没有人物，但道具设定图"握在手里做比例参照"，那只手带着毛衣袖子进了画面，和人物的藏青外套矛盾。入门模板改为用台面做比例参照，并写进 `skills/gf-film`。
+- **Linux**（`make test-linux`：Debian trixie、Chromium 156、ffmpeg 7.1、aarch64）：全部测试和真实 Chromium 冒烟测试通过；离线 `film cut` + `qa` 通过；用 cookie 快照直连的 `credits`、`models`、`film plan` 通过。Chromium 在 Docker 默认 seccomp 下无法建立沙箱（"No usable sandbox"），容器需 `--security-opt seccomp=unconfined`；gf 现在会把这种启动失败解释清楚。Linux 上铸 token 需要先在有图形界面的环境里 `gf auth login`，本次没有测。
+- **中断**：`gf upload` 铸 token 期间按 Ctrl-C，退出码 130，headless Chrome 随之退出，无残留进程。

@@ -47,7 +47,7 @@ async fn login(ctx: &Context<'_>, wait: Duration) -> Result<()> {
         ctx.config.proxy.as_deref(),
     )?;
     ctx.out.note(&format!(
-        "A Chrome window opened for profile {name:?}.\n  1. Sign in to Google and wait until \
+        "A Chrome window opened for profile \"{name}\".\n  1. Sign in to Google and wait until \
          Google Flow loads.\n  2. Quit that Chrome ({}).\ngf then checks the session (waiting up \
          to {} min).",
         if cfg!(target_os = "macos") {
@@ -59,10 +59,9 @@ async fn login(ctx: &Context<'_>, wait: Duration) -> Result<()> {
     ));
     let Ok(status) = timeout(wait, child.wait()).await else {
         let _ = child.kill().await;
-        return Err(GfError::Usage(format!(
-            "the sign-in did not finish within {} s",
-            wait.as_secs()
-        )));
+        return Err(GfError::LoginTimeout {
+            seconds: wait.as_secs(),
+        });
     };
     status.map_err(GfError::io("waiting for Chrome"))?;
     let flow = Flow::new(profile, ctx.config.clone(), ctx.layout.clone())?;
@@ -73,7 +72,7 @@ async fn login(ctx: &Context<'_>, wait: Duration) -> Result<()> {
     ctx.out
         .ok(&json!({ "profile": name, "credits": credits }), || {
             format!(
-                "signed in as profile {name:?}; balance {} credits",
+                "signed in as profile \"{name}\"; balance {} credits",
                 credits.balance
             )
         });
@@ -86,7 +85,7 @@ async fn status(ctx: &Context<'_>) -> Result<()> {
     let credits = super::with_flow(flow, async |flow| flow.credits().await).await?;
     ctx.out.ok(
         &json!({ "profile": name, "signedIn": true, "credits": credits }),
-        || format!("profile {name:?}: signed in, {} credits", credits.balance),
+        || format!("profile \"{name}\": signed in, {} credits", credits.balance),
     );
     Ok(())
 }

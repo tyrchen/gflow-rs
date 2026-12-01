@@ -69,10 +69,14 @@ pub fn classify_reply(rpcid: &str, status: Option<u16>, body: &str) -> SubmitOut
     };
     let envelope = Envelope::parse(body);
     let errors: Vec<_> = envelope.errors_for(rpcid).collect();
+    // A "nothing was billed" verdict needs a reply that holds nothing else: no generation record
+    // and no payload frame for the call.
+    let bare = !has_generation_record(&envelope) && envelope.payload(rpcid).is_none();
     if let Some(reason) = errors
         .iter()
         .flat_map(|e| e.reasons.iter())
         .find(|r| CONTENT_SAFETY_REASONS.contains(&r.as_str()))
+        .filter(|_| bare)
     {
         return SubmitOutcome::ContentPolicy {
             reason: reason.clone(),
@@ -83,7 +87,7 @@ pub fn classify_reply(rpcid: &str, status: Option<u16>, body: &str) -> SubmitOut
     }
     if let Some(first) = errors.first() {
         let unusual = first.reasons.iter().any(|r| r == UNUSUAL_ACTIVITY_REASON);
-        if errors.len() == 1 && !has_generation_record(&envelope) {
+        if errors.len() == 1 && bare {
             if unusual {
                 return SubmitOutcome::RefusedNotBilled;
             }
@@ -158,6 +162,17 @@ mod tests {
             classify_reply("YhhmEf", Some(200), &body),
             SubmitOutcome::RefusedNotBilled
         );
+    }
+
+    #[test]
+    fn test_should_not_trust_a_refusal_next_to_a_payload_frame() {
+        let refusal = error_envelope("YhhmEf", 7, UNUSUAL_ACTIVITY_REASON);
+        let payload = envelope(&[("YhhmEf", json!([null, 10]))]);
+        let both = format!("{refusal}\n{}", payload.trim_start_matches(")]}'"));
+        assert!(matches!(
+            classify_reply("YhhmEf", Some(200), &both),
+            SubmitOutcome::Indeterminate { .. }
+        ));
     }
 
     #[test]

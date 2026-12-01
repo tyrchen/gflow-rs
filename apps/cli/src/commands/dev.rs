@@ -1,6 +1,6 @@
 //! `gf dev`: measurement tools.
 
-use std::time::Instant;
+use std::{path::PathBuf, time::Instant};
 
 use flow_wire::rpc::{self, ImageAspect, ImageModel, ImageRequest};
 use gf_core::{
@@ -51,7 +51,7 @@ pub async fn run(ctx: &Context<'_>, cmd: DevCommand) -> Result<()> {
 async fn read(
     ctx: &Context<'_>,
     what: RawRead,
-    out: Option<std::path::PathBuf>,
+    out: Option<PathBuf>,
     project: Option<flow_wire::ProjectId>,
 ) -> Result<()> {
     let printer = ctx.out;
@@ -113,7 +113,7 @@ async fn mint_probe(
                 prompt: PROBE_PROMPT.into(),
                 model: ImageModel::Nano2,
                 aspect: ImageAspect::Portrait,
-                seeds: vec![random_seed()],
+                seeds: vec![random_seed()?],
                 references: Vec::new(),
             };
             let started = Instant::now();

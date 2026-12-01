@@ -70,15 +70,17 @@ async fn generate(ctx: &Context<'_>, args: ImageGenArgs) -> Result<()> {
             prompt: args.prompt.clone(),
             model: args.model,
             aspect: args.aspect,
-            seeds: (0..args.count).map(|_| random_seed()).collect(),
+            seeds: (0..args.count)
+                .map(|_| random_seed())
+                .collect::<Result<Vec<_>>>()?,
             references,
         };
         if !request.is_measured() && !args.allow_unmeasured {
             return Err(GfError::Unmeasured(format!(
-                "{} with {} image(s) at {:?} and {} reference(s)",
+                "{} with {} image(s) at {} and {} reference(s)",
                 request.model,
                 request.seeds.len(),
-                request.aspect,
+                request.aspect.as_str(),
                 request.references.len()
             )));
         }

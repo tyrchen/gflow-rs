@@ -1,0 +1,52 @@
+# A gf film manifest. Edit it, then:
+#   gf film lint && gf film plan     # check it and see the price (nothing is sent)
+#   gf film run                      # plates and keyframes (images: no credits), then review.html
+#   gf film pick s01 1 …             # choose a keyframe per shot
+#   gf film run --through clips --yes --max-credits 20 --shots s01   # one paid trial clip
+#   gf film run --through cut --yes --max-credits 40                  # the rest, and the cut
+schema: 1
+title: "Night Shift"
+output:
+  aspect: "16:9"
+defaults:
+  model: omni-1.2
+  resolution: 360p          # drafts at 1 credit a second; 720p costs 3 a second
+  duration: 4
+  candidates: 2
+style:
+  look: "warm tungsten interior light, shallow depth of field, soft rain light"
+  palette: "amber highlights, teal shadows"
+  avoid: "text, watermark, letterbox bars, border"
+  frameLock: true
+cast:
+  - id: mara
+    sheet: "a woman with short dark curly hair and a calm, focused face"
+    wardrobe: "plain navy work jacket over a grey shirt, no print"
+sets:
+  - id: diner
+    anchor: "a small empty roadside diner at night, counter along the left wall, rain-streaked windows on the right, one pendant lamp over the counter"
+    geometry: "counter screen-left, windows screen-right, pendant lamp as the key light"
+    angles:
+      counter: "close view along the counter top under the pendant lamp"
+props:
+  - id: mug
+    sheet: "a plain white ceramic coffee mug with steam rising, standing alone on a diner counter for scale"
+shots:
+  - id: s01
+    set: diner
+    cast: [mara]
+    action: "Mara wipes the counter slowly, rain runs down the windows behind her"
+    camera: "locked-off, very slow push-in"
+    caption: "3:12 a.m."
+  - id: s02
+    set: diner/counter
+    props: [mug]
+    action: "steam curls up from the mug on the counter under the lamp"
+    camera: "locked-off close-up"
+  - id: s03
+    set: diner
+    cast: [mara]
+    action: "Mara looks up toward the windows on the right and smiles"
+    camera: "locked-off"
+    dialogue:
+      - { who: mara, line: "Still raining." }

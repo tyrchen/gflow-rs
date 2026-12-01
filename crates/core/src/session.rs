@@ -7,9 +7,12 @@ use std::{
 
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
-use tokio::{fs, io::AsyncWriteExt};
+use tokio::fs;
 
-use crate::{GfError, Result, profile::Profile};
+use crate::{
+    GfError, Result,
+    profile::{Profile, write_private},
+};
 
 const FLOW_HOST: &str = "flow.google.com";
 
@@ -79,27 +82,9 @@ impl Session {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
         };
-        let path = profile.snapshot_file();
-        let tmp = path.with_extension("json.tmp");
         let body = serde_json::to_vec(&snapshot)
             .map_err(|e| GfError::Usage(format!("encoding session: {e}")))?;
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut file = options
-            .open(&tmp)
-            .await
-            .map_err(GfError::io(format!("writing {}", tmp.display())))?;
-        file.write_all(&body)
-            .await
-            .map_err(GfError::io("writing session snapshot"))?;
-        file.sync_all()
-            .await
-            .map_err(GfError::io("writing session snapshot"))?;
-        fs::rename(&tmp, &path)
-            .await
-            .map_err(GfError::io(format!("replacing {}", path.display())))
+        write_private(&profile.snapshot_file(), &body).await
     }
 
     /// The saved session, when there is a readable one.

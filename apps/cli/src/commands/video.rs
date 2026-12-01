@@ -1,6 +1,9 @@
 //! `gf video`.
 
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use flow_wire::{
     CropBox, MediaId, ProjectId,
@@ -79,10 +82,9 @@ async fn generate(ctx: &Context<'_>, args: VideoGenArgs) -> Result<()> {
         )));
     }
     let max_credits = args.max_credits.unwrap_or(ctx.config.max_credits);
-    let timeout = args.timeout.map_or_else(
-        || ctx.config.video_timeout(),
-        std::time::Duration::from_secs,
-    );
+    let timeout = args
+        .timeout
+        .map_or_else(|| ctx.config.video_timeout(), Duration::from_secs);
     let dir = args
         .out
         .clone()
@@ -135,8 +137,7 @@ async fn start_frame(
         });
     }
     out.note(&format!("uploading the start frame {frame}…"));
-    flow.upload_frame(project, std::path::Path::new(frame), aspect)
-        .await
+    flow.upload_frame(project, Path::new(frame), aspect).await
 }
 
 async fn status(ctx: &Context<'_>, args: RecordArgs) -> Result<()> {
@@ -147,47 +148,49 @@ async fn status(ctx: &Context<'_>, args: RecordArgs) -> Result<()> {
         Ok((project, state))
     })
     .await?;
-    let (label, record) = match &state {
-        PollState::Missing => ("missing", None),
-        PollState::Pending => ("pending (Flow holds no media for it yet)", None),
-        PollState::Running(r) => ("running", Some(r)),
-        PollState::Done(r) => ("done", Some(r)),
-        PollState::Failed(r) => ("failed", Some(r)),
-        _ => ("unknown", None),
+    let (label, record, meaning) = match &state {
+        PollState::Missing => ("missing", None, "not in this project"),
+        PollState::Pending => ("pending", None, "accepted; Flow holds no media for it yet"),
+        PollState::Running(r) => ("running", Some(r), "rendering"),
+        PollState::Done(r) => ("done", Some(r), "finished"),
+        PollState::Failed(r) => ("failed", Some(r), "Flow failed it"),
+        _ => ("unknown", None, "an unknown state"),
     };
     ctx.out.ok(
         &json!({ "project": project, "recordId": args.record, "state": label, "record": record }),
-        || format!("{}: {label}", args.record),
+        || format!("{}: {label} ({meaning})", args.record),
     );
     Ok(())
 }
 
 async fn wait(ctx: &Context<'_>, args: RecordArgs, timeout: Option<u64>) -> Result<()> {
-    let timeout = timeout.map_or_else(
-        || ctx.config.video_timeout(),
-        std::time::Duration::from_secs,
-    );
+    let timeout = timeout.map_or_else(|| ctx.config.video_timeout(), Duration::from_secs);
     let out = ctx.out;
-    let record = with_flow(ctx.flow().await?, async |flow| {
+    let (project, record) = with_flow(ctx.flow().await?, async |flow| {
         let project = resolve_project(flow, args.project.project, out).await?;
-        flow.finish_record(&project, &args.record, timeout).await
+        let record = flow.finish_record(&project, &args.record, timeout).await?;
+        Ok((project, record))
     })
     .await?;
-    ctx.out.ok(&json!({ "record": record }), || {
-        format!("{}: done", args.record)
-    });
+    ctx.out.ok(
+        &json!({ "project": project, "recordId": args.record, "record": record }),
+        || format!("{}: done", args.record),
+    );
     Ok(())
 }
 
 async fn download(ctx: &Context<'_>, args: RecordArgs, out_dir: Option<PathBuf>) -> Result<()> {
     let dir = out_dir.unwrap_or_else(|| ctx.config.output_dir.join("videos"));
     let out = ctx.out;
-    let path = with_flow(ctx.flow().await?, async |flow| {
+    let (project, path) = with_flow(ctx.flow().await?, async |flow| {
         let project = resolve_project(flow, args.project.project, out).await?;
-        flow.download_video(&project, &args.record, &dir).await
+        let path = flow.download_video(&project, &args.record, &dir).await?;
+        Ok((project, path))
     })
     .await?;
-    ctx.out
-        .ok(&json!({ "path": path }), || path.display().to_string());
+    ctx.out.ok(
+        &json!({ "project": project, "recordId": args.record, "path": path }),
+        || path.display().to_string(),
+    );
     Ok(())
 }

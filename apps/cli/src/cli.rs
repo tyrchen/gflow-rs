@@ -8,13 +8,27 @@ use flow_wire::{
     rpc::{ImageAspect, ImageModel, VideoAspect},
 };
 use gf_core::{
+    film::{compose::Node, run::Stage},
     profile::ProfileName,
     video::{Resolution, VideoModel},
 };
 
 /// Make videos with your Google Flow credits.
 #[derive(Debug, Parser)]
-#[command(name = "gf", version, about, propagate_version = true)]
+#[command(
+    name = "gf",
+    version,
+    about,
+    propagate_version = true,
+    after_help = "Getting started:
+  gf auth login                      sign in once (a Chrome window opens)
+  gf credits                         balance and pricing tier
+  gf film init && gf film run        a film from a YAML manifest (images first, credits later)
+
+Every command takes --json (one document on stdout) and exits 0 ok, 1 error, 2 usage, 3 signed
+out, 4 still rendering, 10 refused, 11 content policy, 12 credits, 13 maybe billed (never
+resend), 14 rejected or reply drift, 15 Chrome or ffmpeg missing, 130 interrupted."
+)]
 pub struct Cli {
     /// The profile (Google account) to use.
     #[arg(long, global = true, env = "GF_PROFILE")]
@@ -49,6 +63,23 @@ pub enum Command {
     /// Generate, follow and download videos (they spend credits).
     #[command(subcommand)]
     Video(VideoCommand),
+    /// Make a film from a YAML manifest: plates, keyframes, clips, the cut.
+    #[command(subcommand)]
+    Film(FilmCommand),
+    /// Check a clip or a cut: objective metrics and a 1 fps contact sheet to review by eye.
+    #[command(after_help = "Example:
+  gf qa night-shift.film/cut/night-shift.mp4 --json
+
+Checks: audio/video length gap, audio start, loudness, motion (held frames), black bars, black
+head/tail frames. The contact sheet (one frame a second, six to a row) is for the review no
+metric replaces: scale drift, objects from nowhere, identity swaps, wardrobe changes, axis jumps.")]
+    Qa {
+        /// The video.
+        path: PathBuf,
+        /// Where to write the contact sheet (default: outputDir/qa).
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
     /// Show the credit ledger: every billable request gf sent, and what it cost.
     Ledger {
         /// How many lines.
@@ -131,6 +162,9 @@ pub struct UploadArgs {
 #[derive(Debug, Subcommand)]
 pub enum ImageCommand {
     /// Generate images from a prompt, optionally with reference images.
+    #[command(after_help = "Examples:
+  gf image gen \"a lighthouse at night, rain\" -a 16:9 -n 2
+  gf image gen \"the same keeper, inside the lamp room\" --ref keeper.png --ref room.png")]
     Gen(ImageGenArgs),
 }
 
@@ -167,6 +201,10 @@ pub struct ImageGenArgs {
 #[derive(Debug, Subcommand)]
 pub enum VideoCommand {
     /// Generate a clip from a prompt (text-to-video) or from a start frame (image-to-video).
+    #[command(after_help = "Examples:
+  gf video gen \"rain on a tin roof at dusk\" -d 4 -r 360p --dry-run     price only
+  gf video gen \"slow push-in\" --frame still.png -d 6 -r 360p          a 6 credit draft
+  gf video gen \"slow push-in\" --frame MEDIA_ID -d 8 --max-credits 30  720p, capped")]
     Gen(VideoGenArgs),
     /// Show where a generation stands.
     Status(RecordArgs),
@@ -189,6 +227,10 @@ pub enum VideoCommand {
     /// Export a finished clip at 1080p (0 credits) and download it.
     Upscale {
         /// The clip's workflow id (`recordId` in `gf video gen --json`).
+        #[arg(
+            value_name = "WORKFLOW_ID",
+            help = "The clip's workflow id (recordId in gf video gen --json)"
+        )]
         workflow: WorkflowId,
         /// The clip's aspect ratio.
         #[arg(short, long, default_value = "16:9")]
@@ -260,6 +302,115 @@ pub struct VideoGenArgs {
     pub headed: bool,
     #[command(flatten)]
     pub project: ProjectArg,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FilmCommand {
+    /// Write a starter manifest.
+    Init {
+        /// The file to create.
+        #[arg(default_value = "film.yaml")]
+        file: PathBuf,
+        /// Replace an existing file.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Check a manifest: limits, prompt length, risky words, dialogue pace, reference counts.
+    Lint {
+        #[command(flatten)]
+        film: FilmArg,
+        /// Treat unmeasured request shapes as warnings.
+        #[arg(long)]
+        allow_unmeasured: bool,
+    },
+    /// Show every node, its prompt, its status and the clips' exact price (sends nothing billable).
+    Plan {
+        #[command(flatten)]
+        film: FilmArg,
+        /// Print the assembled prompts too.
+        #[arg(long)]
+        prompts: bool,
+    },
+    /// Make the film: plates and keyframes (free), then, with --through and --yes, clips and the
+    /// cut.
+    #[command(after_help = "Typical sequence:
+  gf film run                                              plates + keyframes, then stop
+  gf film pick s01 2                                       choose a keyframe per shot
+  gf film run --through clips --yes --max-credits 30 --shots s01    one paid trial clip
+  gf film run --through cut --yes --max-credits 150                 the rest, the cut, QA
+  gf film run --through clips --yes --redo clip:s03                 make one clip again
+
+A re-run only makes what changed; a clip already paid for is never made again unless you
+--redo it, and a clip whose submit outcome is unknown is never resent on its own.")]
+    Run(FilmRunArgs),
+    /// Choose keyframe candidate N (from 1) for a shot; review.html shows the candidates.
+    Pick {
+        /// The shot id.
+        shot: String,
+        /// The candidate number.
+        #[arg(value_parser = clap::value_parser!(u8).range(1..=4))]
+        n: u8,
+        #[command(flatten)]
+        film: FilmArg,
+    },
+    /// Assemble the cut from the finished clips and check it.
+    Cut {
+        #[command(flatten)]
+        film: FilmArg,
+        /// Re-assemble even when nothing changed.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Show where every node stands.
+    Status {
+        #[command(flatten)]
+        film: FilmArg,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct FilmArg {
+    /// The manifest.
+    #[arg(default_value = "film.yaml")]
+    pub manifest: PathBuf,
+}
+
+#[derive(Debug, Args)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent command-line switches"
+)]
+pub struct FilmRunArgs {
+    #[command(flatten)]
+    pub film: FilmArg,
+    /// How far to go: keys (free, stops at the gate), clips (credits; needs --yes), cut.
+    #[arg(long, default_value = "keys")]
+    pub through: Stage,
+    /// Approve spending credits on clips.
+    #[arg(long)]
+    pub yes: bool,
+    /// The most credits this run may spend (default: maxCredits).
+    #[arg(long)]
+    pub max_credits: Option<u64>,
+    /// Spend only on these shots' clips (comma-separated); the cut then waits for a full run.
+    #[arg(long, value_delimiter = ',')]
+    pub shots: Vec<String>,
+    /// Forget a node so it is made again: cast:ID, set:ID, angle:SET/ANGLE, prop:ID, key:SHOT,
+    /// clip:SHOT.
+    #[arg(long, value_name = "NODE")]
+    pub redo: Vec<Node>,
+    /// Pick the first candidate of every shot without a pick.
+    #[arg(long)]
+    pub auto_pick: bool,
+    /// Send request shapes that were never measured on the live service.
+    #[arg(long)]
+    pub allow_unmeasured: bool,
+    /// How long to wait for the clips, in seconds (default: videoTimeoutSecs).
+    #[arg(long, value_parser = clap::value_parser!(u64).range(10..=7200))]
+    pub timeout: Option<u64>,
+    /// Show the browser window.
+    #[arg(long)]
+    pub headed: bool,
 }
 
 #[derive(Debug, Subcommand)]

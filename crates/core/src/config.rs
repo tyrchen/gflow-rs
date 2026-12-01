@@ -22,6 +22,10 @@ pub struct Config {
     pub output_dir: PathBuf,
     /// The Chrome binary; found automatically when unset.
     pub chrome_path: Option<PathBuf>,
+    /// The ffmpeg binary (default: `ffmpeg` on `PATH`).
+    pub ffmpeg_path: Option<PathBuf>,
+    /// The ffprobe binary (default: `ffprobe` on `PATH`).
+    pub ffprobe_path: Option<PathBuf>,
     /// Timeout of one HTTP request (a synchronous image generation takes about 20 s).
     pub http_timeout_secs: u64,
     /// Interval between status polls (Flow's own app polls every 5 s).
@@ -43,6 +47,8 @@ impl Default for Config {
         Self {
             output_dir: PathBuf::from("gf-out"),
             chrome_path: None,
+            ffmpeg_path: None,
+            ffprobe_path: None,
             http_timeout_secs: 120,
             poll_interval_secs: 5,
             navigation_timeout_secs: 45,

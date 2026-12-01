@@ -3,7 +3,7 @@
 use std::{
     env,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{ExitStatus, Stdio},
     time::Duration,
 };
 
@@ -14,7 +14,7 @@ use tokio::{
 };
 use tracing::debug;
 
-use crate::{GfError, Result};
+use crate::{GfError, Result, profile::create_private_dir};
 
 /// Whether Chrome shows a window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +35,8 @@ pub struct ChromeProcess {
 }
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
+/// Chrome's stdout and stderr, in the profile's user-data directory (rewritten per launch).
+const CHROME_LOG: &str = "gf-chrome.log";
 
 /// Flags every launch carries. Chrome uses exactly the configured proxy, or none: never the
 /// system proxy, so it leaves by the same route as gf's own HTTP requests.
@@ -121,11 +123,22 @@ pub async fn launch_with_devtools(
     }
     args.push("about:blank".into());
     debug!(chrome = %chrome.display(), ?visibility, "launching chrome");
+    // Chrome's own messages go to a log in the profile: they explain a failed start.
+    create_private_dir(user_data_dir).await?;
+    let log_path = user_data_dir.join(CHROME_LOG);
+    let log = fs::File::create(&log_path)
+        .await
+        .map_err(GfError::io(format!("creating {}", log_path.display())))?
+        .into_std()
+        .await;
+    let log_err = log
+        .try_clone()
+        .map_err(GfError::io(format!("opening {}", log_path.display())))?;
     let mut child = Command::new(chrome)
         .args(&args)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(log_err))
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| GfError::Chrome(format!("starting {}: {e}", chrome.display())))?;
@@ -135,17 +148,8 @@ pub async fn launch_with_devtools(
             return Ok(ChromeProcess { child, ws_url });
         }
         if let Ok(Some(status)) = child.try_wait() {
-            // Chrome hands a second launch on the same profile to the running instance and exits.
-            return Err(
-                if fs::symlink_metadata(user_data_dir.join("SingletonLock"))
-                    .await
-                    .is_ok()
-                {
-                    GfError::ProfileInUse(user_data_dir.to_path_buf())
-                } else {
-                    GfError::Chrome(format!("Chrome exited during startup ({status})"))
-                },
-            );
+            let log = fs::read_to_string(&log_path).await.unwrap_or_default();
+            return Err(startup_failure(&log, status, user_data_dir));
         }
         if Instant::now() >= deadline {
             return Err(GfError::Chrome(
@@ -154,6 +158,41 @@ pub async fn launch_with_devtools(
         }
         sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// Why Chrome exited during startup, from its log.
+fn startup_failure(log: &str, status: ExitStatus, user_data_dir: &Path) -> GfError {
+    // Chrome hands a second launch on the same profile to the running instance and exits.
+    if log.contains("existing browser session") {
+        return GfError::ProfileInUse(user_data_dir.to_path_buf());
+    }
+    if log.contains("No usable sandbox") || log.contains("Failed to move to new namespace") {
+        return GfError::Chrome(
+            "Chrome cannot start its sandbox on this system (Linux without unprivileged user \
+             namespaces): install your distribution's chrome-sandbox package, or allow user \
+             namespaces for Chrome (Ubuntu 23.10+: an AppArmor profile); in a container, run it \
+             with --security-opt seccomp=unconfined"
+                .into(),
+        );
+    }
+    let tail: String = log
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .rev()
+        .take(3)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join(" | ")
+        .chars()
+        .take(600)
+        .collect();
+    GfError::Chrome(if tail.is_empty() {
+        format!("Chrome exited during startup ({status})")
+    } else {
+        format!("Chrome exited during startup ({status}): {tail}")
+    })
 }
 
 /// `DevToolsActivePort`: the port on line one, the browser target path on line two.
@@ -194,6 +233,22 @@ pub fn launch_for_login(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn test_should_explain_startup_failures_from_the_log() {
+        use std::os::unix::process::ExitStatusExt;
+        let status = ExitStatus::from_raw(256);
+        let dir = Path::new("/p");
+        assert!(matches!(
+            startup_failure("Opening in existing browser session.\n", status, dir),
+            GfError::ProfileInUse(_)
+        ));
+        let sandbox = startup_failure("[1:1:ERROR] No usable sandbox! ...", status, dir);
+        assert!(sandbox.to_string().contains("sandbox"), "{sandbox}");
+        let other = startup_failure("a\n\nb\nc\nd\n", status, dir).to_string();
+        assert!(other.ends_with("b | c | d"), "{other}");
+    }
 
     #[tokio::test]
     async fn test_should_parse_devtools_port_file() {

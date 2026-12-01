@@ -7,6 +7,11 @@ use super::{Context, with_flow};
 use crate::{cli::ProjectCommand, output::table};
 
 pub async fn run(ctx: &Context<'_>, cmd: ProjectCommand) -> Result<()> {
+    if let ProjectCommand::Rm { id, yes: false } = &cmd {
+        return Err(GfError::Usage(format!(
+            "this deletes project {id} and its media; pass --yes to confirm"
+        )));
+    }
     let flow = ctx.flow().await?;
     match cmd {
         ProjectCommand::List => {
@@ -30,12 +35,7 @@ pub async fn run(ctx: &Context<'_>, cmd: ProjectCommand) -> Result<()> {
                 format!("renamed {id} to {title:?}")
             });
         }
-        ProjectCommand::Rm { id, yes } => {
-            if !yes {
-                return Err(GfError::Usage(format!(
-                    "this deletes project {id} and its media; pass --yes to confirm"
-                )));
-            }
+        ProjectCommand::Rm { id, .. } => {
             with_flow(flow, async |flow| flow.delete_project(&id).await).await?;
             ctx.out
                 .ok(&json!({ "deleted": id }), || format!("deleted {id}"));

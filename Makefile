@@ -8,6 +8,14 @@ test:
 test-live:
 	@cargo test -p gf-core --test chrome -- --ignored
 
+# The tests and the Chrome smoke test on Linux (Debian, Chromium, ffmpeg) in a container.
+# seccomp=unconfined lets Chromium's sandbox create its namespaces under Docker.
+test-linux:
+	@docker build -q -f docker/linux-test.Dockerfile -t gf-linux-test docker
+	@docker run --rm --security-opt seccomp=unconfined -v "$(CURDIR)":/src:ro \
+		-v gf-rustup:/home/gf/.rustup -v gf-cargo:/home/gf/.cargo/registry -v gf-target:/home/gf/target \
+		gf-linux-test bash -c 'cargo test --workspace --locked && cargo test -p gf-core --locked --test chrome -- --ignored'
+
 fmt:
 	@cargo +nightly fmt
 
@@ -54,4 +62,4 @@ release:
 update-submodule:
 	@git submodule update --init --recursive --remote
 
-.PHONY: build test test-live fmt lint lint-pedantic check audit install check-agent-sync release update-submodule
+.PHONY: build test test-live test-linux fmt lint lint-pedantic check audit install check-agent-sync release update-submodule

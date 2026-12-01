@@ -1,5 +1,7 @@
 //! One `batchexecute` request: rpc id, inner payload and the page it is sent from.
 
+use std::fmt;
+
 use serde_json::Value;
 
 use crate::ShellTokens;
@@ -10,8 +12,9 @@ pub const ORIGIN: &str = "https://flow.google.com";
 pub const BATCHEXECUTE_URL: &str =
     "https://flow.google.com/_/AiSandboxAngularFrontend/data/batchexecute";
 
-/// One RPC as Flow's frontend would send it.
-#[derive(Debug, Clone, PartialEq)]
+/// One RPC as Flow's frontend would send it. Its `Debug` form omits the payload, which can carry
+/// a reCAPTCHA token.
+#[derive(Clone, PartialEq)]
 pub struct RpcCall {
     /// The rpc id (`nzlxg`, `ogiZ0b`, …).
     pub rpcid: &'static str,
@@ -20,6 +23,16 @@ pub struct RpcCall {
     /// The page path the app would be on (`/`, `/project/<id>`); sent as `source-path`
     /// and in the `referer` header.
     pub source_path: String,
+}
+
+impl fmt::Debug for RpcCall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RpcCall")
+            .field("rpcid", &self.rpcid)
+            .field("source_path", &self.source_path)
+            .field("payload", &"<redacted>")
+            .finish()
+    }
 }
 
 impl RpcCall {
@@ -105,6 +118,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn test_should_not_debug_print_the_payload() {
+        let call = RpcCall::from_root("ogiZ0b", serde_json::json!(["secret-token"]));
+        let shown = format!("{call:?}");
+        assert!(!shown.contains("secret-token"), "{shown}");
+        assert!(shown.contains("ogiZ0b"));
+    }
 
     #[test]
     fn test_should_embed_payload_as_compact_json_string() {

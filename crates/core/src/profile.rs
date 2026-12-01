@@ -1,9 +1,14 @@
 //! Profiles: one Chrome user-data directory (one Google sign-in) each.
 
-use std::{fmt, path::PathBuf, str::FromStr};
+use std::{
+    fmt,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    str::FromStr,
+};
 
 use serde::Serialize;
-use tokio::fs;
+use tokio::{fs, io::AsyncWriteExt};
 
 use crate::{GfError, Result, paths::Layout};
 
@@ -97,7 +102,7 @@ impl Profiles {
         let dir = self.layout.profiles_dir();
         let mut entries = match fs::read_dir(&dir).await {
             Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(GfError::io(format!("reading {}", dir.display()))(e)),
         };
         let mut names = Vec::new();
@@ -133,7 +138,7 @@ impl Profiles {
         let file = self.layout.default_profile_file();
         let text = match fs::read_to_string(&file).await {
             Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(GfError::io(format!("reading {}", file.display()))(e)),
         };
         let name = text.trim().parse::<ProfileName>().ok();
@@ -218,7 +223,7 @@ impl Profiles {
 /// # Errors
 ///
 /// [`GfError::Io`] when the directory cannot be created.
-pub async fn create_private_dir(dir: &std::path::Path) -> Result<()> {
+pub async fn create_private_dir(dir: &Path) -> Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -227,6 +232,34 @@ pub async fn create_private_dir(dir: &std::path::Path) -> Result<()> {
         .create(dir)
         .await
         .map_err(GfError::io(format!("creating {}", dir.display())))
+}
+
+/// Replace `path` with `bytes` atomically and durably: a temporary file private to this process
+/// (mode 0600 on Unix), synced, then renamed over `path`.
+///
+/// # Errors
+///
+/// [`GfError::Io`] when the file cannot be written.
+pub async fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
+        .open(&tmp)
+        .await
+        .map_err(GfError::io(format!("writing {}", tmp.display())))?;
+    file.write_all(bytes)
+        .await
+        .map_err(GfError::io(format!("writing {}", tmp.display())))?;
+    file.sync_all()
+        .await
+        .map_err(GfError::io(format!("writing {}", tmp.display())))?;
+    fs::rename(&tmp, path)
+        .await
+        .map_err(GfError::io(format!("replacing {}", path.display())))
 }
 
 #[cfg(test)]

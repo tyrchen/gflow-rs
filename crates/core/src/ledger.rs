@@ -6,6 +6,7 @@
 //! after it is a request whose outcome must be reconciled in Flow.
 
 use std::{
+    io::ErrorKind,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -151,7 +152,7 @@ impl Ledger {
     pub async fn tail(&self, n: usize) -> Result<Vec<LedgerEntry>> {
         let text = match fs::read_to_string(&self.path).await {
             Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(GfError::io(format!("reading {}", self.path.display()))(e)),
         };
         let entries: Vec<LedgerEntry> = text

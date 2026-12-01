@@ -133,6 +133,12 @@ pub enum GfError {
     /// Another Chrome window holds the profile.
     #[error("profile directory {0} is in use by another Chrome window: quit it and retry")]
     ProfileInUse(PathBuf),
+    /// ffmpeg or ffprobe is missing.
+    #[error("ffmpeg is unavailable: {0}")]
+    MediaTool(String),
+    /// ffmpeg or ffprobe failed.
+    #[error("ffmpeg: {0}")]
+    Ffmpeg(String),
     /// A DevTools protocol failure.
     #[error("Chrome DevTools: {0}")]
     Cdp(String),
@@ -142,6 +148,18 @@ pub enum GfError {
     /// A media download failed.
     #[error("download: {0}")]
     Download(String),
+    /// The user interrupted gf (Ctrl-C, SIGTERM). A billable request may have been in flight.
+    #[error(
+        "interrupted; if a billable request was in flight it was not resent: check `gf ledger` \
+         (and `gf film status`) before running it again"
+    )]
+    Interrupted,
+    /// Nobody completed the Google sign-in in time.
+    #[error("no sign-in completed within {seconds} s: run `gf auth login` again")]
+    LoginTimeout {
+        /// How long gf waited.
+        seconds: u64,
+    },
     /// A local I/O failure.
     #[error("{context}: {source}")]
     Io {
@@ -167,19 +185,21 @@ impl GfError {
     pub const fn exit_code(&self) -> u8 {
         match self {
             Self::Usage(_) | Self::Unmeasured(_) => 2,
-            Self::NoProfile(_) | Self::SignedOut { .. } => 3,
+            Self::NoProfile(_) | Self::SignedOut { .. } | Self::LoginTimeout { .. } => 3,
             Self::StillRunning { .. } => 4,
             Self::Refused => 10,
             Self::ContentPolicy { .. } => 11,
             Self::Credits(_) => 12,
             Self::Indeterminate { .. } => 13,
             Self::Drift(_) | Self::Rejected { .. } => 14,
-            Self::Chrome(_) | Self::ProfileInUse(_) => 15,
+            Self::Chrome(_) | Self::ProfileInUse(_) | Self::MediaTool(_) => 15,
+            Self::Interrupted => 130,
             Self::RateLimited { .. }
             | Self::GenerationFailed { .. }
             | Self::Cdp(_)
             | Self::Network(_)
             | Self::Download(_)
+            | Self::Ffmpeg(_)
             | Self::Io { .. } => 1,
         }
     }
@@ -189,7 +209,9 @@ impl GfError {
     pub const fn charged(&self) -> Charged {
         match self {
             Self::StillRunning { .. } => Charged::Yes,
-            Self::Indeterminate { .. } | Self::GenerationFailed { .. } => Charged::Maybe,
+            Self::Indeterminate { .. } | Self::GenerationFailed { .. } | Self::Interrupted => {
+                Charged::Maybe
+            }
             _ => Charged::No,
         }
     }
@@ -202,18 +224,22 @@ impl GfError {
             | Self::Unmeasured(_)
             | Self::ContentPolicy { .. }
             | Self::Credits(_) => NextAction::FixInput,
-            Self::NoProfile(_) | Self::SignedOut { .. } => NextAction::Reauth,
-            Self::Indeterminate { .. } => NextAction::Reconcile,
+            Self::NoProfile(_) | Self::SignedOut { .. } | Self::LoginTimeout { .. } => {
+                NextAction::Reauth
+            }
+            Self::Indeterminate { .. } | Self::GenerationFailed { .. } | Self::Interrupted => {
+                NextAction::Reconcile
+            }
             Self::Refused | Self::RateLimited { .. } | Self::StillRunning { .. } => {
                 NextAction::Wait
             }
             Self::Drift(_) | Self::Rejected { .. } => NextAction::Report,
-            Self::Chrome(_) => NextAction::Install,
-            Self::GenerationFailed { .. }
-            | Self::ProfileInUse(_)
+            Self::Chrome(_) | Self::MediaTool(_) => NextAction::Install,
+            Self::ProfileInUse(_)
             | Self::Cdp(_)
             | Self::Network(_)
             | Self::Download(_)
+            | Self::Ffmpeg(_)
             | Self::Io { .. } => NextAction::Retry,
         }
     }
@@ -224,23 +250,52 @@ impl GfError {
         match self {
             Self::Usage(_) => "usage",
             Self::Unmeasured(_) => "unmeasured",
-            Self::NoProfile(_) => "no_profile",
-            Self::SignedOut { .. } => "signed_out",
+            Self::NoProfile(_) => "noProfile",
+            Self::SignedOut { .. } => "signedOut",
             Self::Refused => "refused",
-            Self::ContentPolicy { .. } => "content_policy",
+            Self::ContentPolicy { .. } => "contentPolicy",
             Self::Credits(_) => "credits",
             Self::Indeterminate { .. } => "indeterminate",
-            Self::Drift(_) => "wire_drift",
+            Self::Drift(_) => "wireDrift",
             Self::Rejected { .. } => "rejected",
-            Self::StillRunning { .. } => "still_running",
-            Self::GenerationFailed { .. } => "generation_failed",
-            Self::RateLimited { .. } => "rate_limited",
-            Self::Chrome(_) => "chrome_unavailable",
-            Self::ProfileInUse(_) => "profile_in_use",
+            Self::StillRunning { .. } => "stillRunning",
+            Self::GenerationFailed { .. } => "generationFailed",
+            Self::RateLimited { .. } => "rateLimited",
+            Self::Chrome(_) => "chromeUnavailable",
+            Self::ProfileInUse(_) => "profileInUse",
             Self::Cdp(_) => "cdp",
             Self::Network(_) => "network",
             Self::Download(_) => "download",
+            Self::MediaTool(_) => "ffmpegUnavailable",
+            Self::Ffmpeg(_) => "ffmpeg",
             Self::Io { .. } => "io",
+            Self::Interrupted => "interrupted",
+            Self::LoginTimeout { .. } => "loginTimeout",
+        }
+    }
+}
+
+impl GfError {
+    /// Structured fields a script needs to act on the failure (`recordId`, `project`, …).
+    #[must_use]
+    pub fn details(&self) -> Option<serde_json::Value> {
+        use serde_json::json;
+        match self {
+            Self::StillRunning { record_id, project } => {
+                Some(json!({ "recordId": record_id, "project": project }))
+            }
+            Self::Indeterminate { rpcid, project, .. } => {
+                Some(json!({ "rpcid": rpcid, "project": project }))
+            }
+            Self::GenerationFailed { record_id, .. } => Some(json!({ "recordId": record_id })),
+            Self::Rejected { rpcid } => Some(json!({ "rpcid": rpcid })),
+            Self::ContentPolicy { reason } => Some(json!({ "reason": reason })),
+            Self::SignedOut { profile } => Some(json!({ "profile": profile })),
+            Self::RateLimited { retry_after } => {
+                Some(json!({ "retryAfterSecs": retry_after.as_secs() }))
+            }
+            Self::ProfileInUse(path) => Some(json!({ "path": path })),
+            _ => None,
         }
     }
 }

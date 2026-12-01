@@ -5,7 +5,10 @@
 //! retried once. Token-bearing writes always use the live browser (it mints the token) and follow
 //! the rules of [`crate::submit`].
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use flow_wire::{
     Envelope, MediaId, ProjectId, RpcCall, ShellTokens, UNUSUAL_ACTIVITY_REASON, WireError,
@@ -16,7 +19,7 @@ use flow_wire::{
         UploadRequest, UpscaleRequest, VideoAspect, VideoInput, VideoRequest, VideoStart, record,
     },
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::{fs, time::Instant};
 use tracing::{info, warn};
 
@@ -28,12 +31,17 @@ use crate::{
     ledger::{Ledger, LedgerEntry, LedgerEvent},
     media::image_dimensions,
     paths::Layout,
-    profile::{Profile, create_private_dir},
+    profile::{Profile, create_private_dir, write_private},
     session::Session,
     submit::{Decision, decide},
     video::{Quote, VideoSpec},
     wire::{ReadFailure, WireClient},
 };
+
+/// How long to back off when Flow refuses a status read as unusual activity.
+const READ_REFUSAL_BACKOFF: Duration = Duration::from_secs(30);
+/// Consecutive polls that find no record before a wait gives up on it (about a minute).
+const MISSING_POLLS: u32 = 12;
 
 /// How many ledger lines `finish_record` searches for the request behind a record.
 const LEDGER_LOOKBACK: usize = 2000;
@@ -57,7 +65,7 @@ pub struct Flow {
 }
 
 /// A video Flow accepted.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoJob {
     /// The client request id (the ledger key).
@@ -72,6 +80,10 @@ pub struct VideoJob {
     pub quote: Quote,
     /// The balance read before the submit.
     pub balance_before: u64,
+    /// The balance read right after Flow accepted it: Flow takes the credits on acceptance, so
+    /// the difference is this job's charge even while other jobs are submitted after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance_after_submit: Option<u64>,
 }
 
 /// A finished video job and what it cost.
@@ -82,8 +94,8 @@ pub struct Settlement {
     pub record: GenerationRecord,
     /// The balance after it.
     pub balance_after: u64,
-    /// What the balance moved by since the submit (other spending on the account in the meantime
-    /// is included).
+    /// What the job cost: the balance difference across its acceptance (Flow takes the credits
+    /// then), else across the whole job.
     pub charged: i64,
 }
 
@@ -130,6 +142,12 @@ impl Flow {
         self.stats
     }
 
+    /// The configuration in use.
+    #[must_use]
+    pub const fn config(&self) -> &Config {
+        &self.config
+    }
+
     /// The profile in use.
     #[must_use]
     pub const fn profile(&self) -> &Profile {
@@ -137,6 +155,11 @@ impl Flow {
     }
 
     async fn browser(&mut self) -> Result<&BrowserHandle> {
+        if let Some(dead) = self.browser.take_if(|b| !b.is_alive()) {
+            warn!("Chrome stopped unexpectedly; starting it again");
+            dead.shutdown().await;
+            self.session = None;
+        }
         if self.browser.is_none() {
             let chrome = find_chrome(self.config.chrome_path.as_deref()).await?;
             let options = BrowserOptions {
@@ -174,7 +197,7 @@ impl Flow {
         let session = self.browser().await?.session().await?;
         let tokens = match self.wire.shell_tokens(&session).await {
             Ok(tokens) => tokens,
-            Err(ReadFailure::Auth(why)) => {
+            Err(ReadFailure::Auth(why) | ReadFailure::BadRequest(why)) => {
                 warn!(why, "the live browser session is not accepted");
                 Session::forget(&self.profile).await;
                 return Err(self.signed_out());
@@ -197,7 +220,7 @@ impl Flow {
                     self.session = Some((snapshot.clone(), tokens.clone()));
                     return Ok((snapshot, tokens));
                 }
-                Err(ReadFailure::Auth(why)) => {
+                Err(ReadFailure::Auth(why) | ReadFailure::BadRequest(why)) => {
                     info!(why, "saved session rejected; refreshing from the browser");
                 }
                 Err(ReadFailure::Other(e)) => return Err(e),
@@ -210,14 +233,15 @@ impl Flow {
     ///
     /// # Errors
     ///
-    /// [`GfError::SignedOut`] when even the live browser's session is rejected; any transport
-    /// error otherwise.
+    /// [`GfError::SignedOut`] when even the live browser's session is rejected;
+    /// [`GfError::Drift`] when the request is refused as malformed with a fresh session; any
+    /// transport error otherwise.
     pub async fn read(&mut self, call: &RpcCall) -> Result<Envelope> {
         let (session, tokens) = self.current_session().await?;
         match self.wire.read(&session, &tokens, call).await {
             Ok(envelope) => Ok(envelope),
             Err(ReadFailure::Other(e)) => Err(e),
-            Err(ReadFailure::Auth(why)) => {
+            Err(ReadFailure::Auth(why) | ReadFailure::BadRequest(why)) => {
                 info!(
                     why,
                     rpcid = call.rpcid,
@@ -228,6 +252,10 @@ impl Flow {
                 match self.wire.read(&session, &tokens, call).await {
                     Ok(envelope) => Ok(envelope),
                     Err(ReadFailure::Auth(_)) => Err(self.signed_out()),
+                    Err(ReadFailure::BadRequest(why)) => Err(GfError::Drift(WireError::Drift {
+                        rpcid: call.rpcid.into(),
+                        detail: format!("{why} with a fresh session: the request shape is wrong"),
+                    })),
                     Err(ReadFailure::Other(e)) => Err(e),
                 }
             }
@@ -307,7 +335,8 @@ impl Flow {
         .await
     }
 
-    /// Create a project.
+    /// Create a project. It goes through the read path: a 400/401 answer means Flow refused the
+    /// call before acting on it, so the one retry after a session refresh cannot create two.
     ///
     /// # Errors
     ///
@@ -371,8 +400,8 @@ impl Flow {
 
     async fn record_incident(&self, rpcid: &str, envelope: &Envelope) {
         let dir = self.layout.incidents_dir();
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let path = dir.join(format!("{stamp}-{rpcid}.json"));
         let frames: Vec<_> = envelope
@@ -387,7 +416,9 @@ impl Flow {
             .collect();
         let body =
             redact_tokens(&serde_json::json!({ "frames": frames, "errors": errors }).to_string());
-        if create_private_dir(&dir).await.is_ok() && fs::write(&path, body).await.is_ok() {
+        if create_private_dir(&dir).await.is_ok()
+            && write_private(&path, body.as_bytes()).await.is_ok()
+        {
             warn!(path = %path.display(), "kept a redacted copy of the unexpected reply");
         }
     }
@@ -414,12 +445,7 @@ impl Flow {
             let reply = self.wire.send_write(&session, &tokens, &call).await;
             match decide(call.rpcid, project.as_str(), reply, attempt) {
                 Decision::Accepted(envelope) => return Ok(envelope),
-                Decision::RetryFresh => {
-                    self.stats.refused += 1;
-                    if let Some(browser) = &self.browser {
-                        browser.discard_page().await;
-                    }
-                }
+                Decision::RetryFresh => self.stats.refused += 1,
                 Decision::Fail(e) => {
                     if matches!(e, GfError::Refused) {
                         self.stats.refused += 1;
@@ -442,7 +468,7 @@ impl Flow {
         project: &ProjectId,
         request: &ImageRequest,
     ) -> Result<Vec<ImageRecord>> {
-        let batch_id = random_request_id();
+        let batch_id = random_request_id()?;
         let envelope = self
             .submit(project, RecaptchaAction::ImageGeneration, |token| {
                 Ok(request.build(project, token, &batch_id)?)
@@ -521,7 +547,7 @@ impl Flow {
             bytes,
             mime,
             display_name,
-            request_ids: (random_request_id(), random_request_id()),
+            request_ids: (random_request_id()?, random_request_id()?),
         };
         let envelope = self
             .submit(project, RecaptchaAction::UploadImage, |token| {
@@ -659,8 +685,8 @@ impl Flow {
                 quote.wire_key, quote.credits, credits.balance
             )));
         }
-        let request_ids = (random_request_id(), random_request_id());
-        let batch_id = random_request_id();
+        let request_ids = (random_request_id()?, random_request_id()?);
+        let batch_id = random_request_id()?;
         let request = VideoRequest {
             prompt: prompt.to_owned(),
             wire_key: quote.wire_key.clone(),
@@ -693,8 +719,11 @@ impl Flow {
                 });
             }
         };
+        let balance_after_submit = self.balance_after_accept(credits.balance).await;
         let mut line = self.ledger_entry(LedgerEvent::Accepted, &request_ids.0, project, &quote);
         line.record_id = Some(submitted.record_id.clone());
+        line.balance = balance_after_submit;
+        line.charged = balance_after_submit.map(|after| balance_delta(credits.balance, after));
         self.note(line).await;
         info!(record = %submitted.record_id, key = %quote.wire_key, credits = quote.credits, "video accepted");
         Ok(VideoJob {
@@ -704,65 +733,88 @@ impl Flow {
             media_id: submitted.media_id,
             quote,
             balance_before: credits.balance,
+            balance_after_submit,
         })
+    }
+
+    /// The balance right after an acceptance (best effort: a failed read leaves the charge to be
+    /// settled from the final balance).
+    async fn balance_after_accept(&mut self, before: u64) -> Option<u64> {
+        match self.credits().await {
+            Ok(after) => Some(after.balance),
+            Err(e) => {
+                warn!(error = %e, before, "could not read the balance after the submit");
+                None
+            }
+        }
     }
 
     /// One status read of `record_id`.
     ///
     /// # Errors
     ///
-    /// Transport errors; [`GfError::Indeterminate`] when Flow refuses the read.
+    /// Transport errors; [`GfError::RateLimited`] when Flow refuses the read as unusual
+    /// activity (a read bills nothing; wait and read again).
     pub async fn poll_video(&mut self, project: &ProjectId, record_id: &str) -> Result<PollState> {
         let envelope = self.read(&rpc::poll_status(record_id, project)).await?;
         if envelope.has_reason("jwpduf", UNUSUAL_ACTIVITY_REASON) {
-            return Err(GfError::Indeterminate {
-                rpcid: "jwpduf".into(),
-                cause: "Flow refused the status read as unusual activity".into(),
-                project: project.to_string(),
+            return Err(GfError::RateLimited {
+                retry_after: READ_REFUSAL_BACKOFF,
             });
         }
         Ok(rpc::poll_state(&envelope, record_id))
     }
 
-    /// Poll until `record_id` is finished.
+    /// Poll until `record_id` is finished. Transient read failures (network errors, throttling)
+    /// are waited out until `timeout`: the job is not affected by them.
     ///
     /// # Errors
     ///
     /// [`GfError::GenerationFailed`] when Flow fails it; [`GfError::StillRunning`] after
-    /// `timeout`; read errors.
+    /// `timeout`; [`GfError::Usage`] when the project has no such record; other read errors
+    /// (signed out, reply drift).
     pub async fn wait_video(
         &mut self,
         project: &ProjectId,
         record_id: &str,
-        timeout: std::time::Duration,
+        timeout: Duration,
     ) -> Result<GenerationRecord> {
         let deadline = Instant::now() + timeout;
+        let mut missing = 0u32;
         loop {
-            match self.poll_video(project, record_id).await? {
-                PollState::Done(record) => return Ok(record),
-                PollState::Failed(record) => {
-                    let message = match &record.status {
-                        rpc::GenerationStatus::Failed {
-                            message: Some(m),
-                            code,
-                            ..
-                        } => format!("{m} (code {code:?})"),
-                        other => format!("{other:?}"),
-                    };
+            let mut pause = self.config.poll_interval();
+            match self.poll_video(project, record_id).await {
+                Ok(PollState::Done(record)) => return Ok(record),
+                Ok(PollState::Failed(record)) => {
                     return Err(GfError::GenerationFailed {
                         record_id: record_id.to_owned(),
-                        message,
+                        message: failure_message(&record),
                     });
                 }
-                _ => {}
+                Ok(PollState::Missing) => {
+                    missing += 1;
+                    if missing >= MISSING_POLLS {
+                        return Err(GfError::Usage(format!(
+                            "project {project} has no generation {record_id}"
+                        )));
+                    }
+                }
+                Ok(_) => missing = 0,
+                Err(GfError::RateLimited { retry_after }) => {
+                    warn!(record_id, "status read throttled; waiting");
+                    pause = pause.max(retry_after);
+                }
+                Err(GfError::Network(why)) => warn!(record_id, why, "status read failed; retrying"),
+                Err(e) => return Err(e),
             }
-            if Instant::now() >= deadline {
+            let now = Instant::now();
+            if now >= deadline {
                 return Err(GfError::StillRunning {
                     record_id: record_id.to_owned(),
                     project: project.to_string(),
                 });
             }
-            tokio::time::sleep(self.config.poll_interval()).await;
+            tokio::time::sleep(pause.min(deadline - now)).await;
         }
     }
 
@@ -771,20 +823,24 @@ impl Flow {
     /// # Errors
     ///
     /// As [`Self::wait_video`]; a failed generation is recorded too.
-    pub async fn finish_video(
-        &mut self,
-        job: &VideoJob,
-        timeout: std::time::Duration,
-    ) -> Result<Settlement> {
+    pub async fn finish_video(&mut self, job: &VideoJob, timeout: Duration) -> Result<Settlement> {
+        // Only a finished or failed generation is settled; any other error leaves the job open
+        // (it is paid for and may still finish), to be settled by the next wait.
         let waited = match self.wait_video(&job.project, &job.record_id, timeout).await {
-            Err(e @ GfError::StillRunning { .. }) => return Err(e),
-            other => other,
+            Ok(record) => Ok(record),
+            Err(e @ GfError::GenerationFailed { .. }) => Err(e),
+            Err(e) => return Err(e),
         };
         let balance_after = self.credits().await.map(|c| c.balance);
-        let charged = balance_after
-            .as_ref()
-            .ok()
-            .map(|&after| balance_delta(job.balance_before, after));
+        let charged = job.balance_after_submit.map_or_else(
+            || {
+                balance_after
+                    .as_ref()
+                    .ok()
+                    .map(|&after| balance_delta(job.balance_before, after))
+            },
+            |after_submit| Some(balance_delta(job.balance_before, after_submit)),
+        );
         let event = if waited.is_ok() {
             LedgerEvent::Done
         } else {
@@ -813,7 +869,7 @@ impl Flow {
         &mut self,
         project: &ProjectId,
         record_id: &str,
-        timeout: std::time::Duration,
+        timeout: Duration,
     ) -> Result<GenerationRecord> {
         let entries = self.ledger.tail(LEDGER_LOOKBACK).await.unwrap_or_default();
         let accepted = entries.iter().rev().find(|e| {
@@ -842,6 +898,7 @@ impl Flow {
                         tier: 0,
                     },
                     balance_before: pending.balance.unwrap_or_default(),
+                    balance_after_submit: accepted.balance,
                 };
                 self.finish_video(&job, timeout).await.map(|s| s.record)
             }
@@ -903,8 +960,8 @@ impl Flow {
             workflow_id: workflow.clone(),
             media_id,
             aspect,
-            request_id: random_request_id(),
-            batch_id: random_request_id(),
+            request_id: random_request_id()?,
+            batch_id: random_request_id()?,
         };
         let credits = self.credits().await?;
         let quote = Quote {
@@ -928,6 +985,7 @@ impl Flow {
             media_id: None,
             quote,
             balance_before: credits.balance,
+            balance_after_submit: Some(credits.balance),
         })
     }
 
@@ -955,18 +1013,43 @@ fn balance_delta(before: u64, after: u64) -> i64 {
 }
 
 /// An upper-case UUID from the OS random source.
-#[must_use]
-pub fn random_request_id() -> String {
+///
+/// # Errors
+///
+/// [`GfError::Io`] when the OS has no random source (ids must never repeat: Flow could merge two
+/// requests that share one).
+pub fn random_request_id() -> Result<String> {
     let mut bytes = [0u8; 16];
-    // getrandom only fails when the OS has no entropy source; a zero id is still a valid id.
-    let _ = getrandom::fill(&mut bytes);
-    rpc::new_request_id(bytes)
+    getrandom::fill(&mut bytes).map_err(no_entropy)?;
+    Ok(rpc::new_request_id(bytes))
 }
 
 /// A random image seed in `1..2^31`.
-#[must_use]
-pub fn random_seed() -> u32 {
+///
+/// # Errors
+///
+/// [`GfError::Io`] when the OS has no random source.
+pub fn random_seed() -> Result<u32> {
     let mut bytes = [0u8; 4];
-    let _ = getrandom::fill(&mut bytes);
-    (u32::from_le_bytes(bytes) & 0x7fff_ffff).max(1)
+    getrandom::fill(&mut bytes).map_err(no_entropy)?;
+    Ok((u32::from_le_bytes(bytes) & 0x7fff_ffff).max(1))
+}
+
+fn no_entropy(e: getrandom::Error) -> GfError {
+    GfError::Io {
+        context: "reading the OS random source".into(),
+        source: std::io::Error::other(e.to_string()),
+    }
+}
+
+/// Flow's own words for a failed generation.
+fn failure_message(record: &GenerationRecord) -> String {
+    match &record.status {
+        rpc::GenerationStatus::Failed {
+            message: Some(m),
+            code,
+            ..
+        } => format!("{m} (code {code:?})"),
+        other => format!("{other:?}"),
+    }
 }
