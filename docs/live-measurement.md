@@ -102,7 +102,19 @@ gf dev capture --out gf-capture.jsonl
 
 记录的目录在 `crates/flow-wire/fixtures/htrjv-2026-12-01.json`。
 
-### 仍未实测
+### M1/M2 实测（2026-12-01，共花费 19 积分：25050 → 25031）
 
-- Omni 1.2 i2v 请求体里时长字段的位置。wire key 已从目录得到（`macaron_cookie_i2v_{N}s[_360p]`），但需要一次付费提交来确认请求体格式。最便宜的一次是 360p 3 s，3 积分，安排在 M2 实现 `video gen` 时做。
-- 账号所在档位：价格表里档位 3 的 Veo Lite 只要 5 积分，需要确定账号属于哪个档位后才能精确估价（M2）。
+| 请求 | 结果 | 实扣 |
+|---|---|---|
+| Omni 1.2 i2v 360p 3 s，起始帧为项目内生成图（media id） | 通过，640×360、3.0 s、24 fps；画面忠实沿用关键帧 | 3 |
+| Veo 3.1 Lite i2v 8 s，起始帧为本地 jpg（上传 + 按尺寸裁剪） | 通过 | 5（档位 3） |
+| 1080p 放大（`p0UkFb`） | 通过，1920×1080 | 0 |
+| Omni 1.2 t2v 360p 4 s（`--no-wait` → `video wait` → `video download`） | 通过，退出码 4 → 结算补记 | 4 |
+| Omni 1.2 t2v 360p 3 s / 4 s，不带时长字段 | 通过，时长分别为 3.0 s / 4.0 s | 3 + 4 |
+
+结论：
+
+- **请求体不带时长字段**：时长由 wire key 决定。带时长字段时，3 s（t2v 和 i2v）都被 Flow 以 `INVALID_ARGUMENT` 拒绝；不带时，3 s 和 4 s 都按 key 的时长渲染。
+- **定价档位 = `nzlxg[3]`**：本账号为 3；Veo Lite 实扣 5（档位 1/2 是 10），与目录一致。每次实扣都等于目录估价。
+- **单个 `INVALID_ARGUMENT` 错误帧、且没有生成记录 = 未扣费**：三次被拒全部实测余额不变，因此归为 `Rejected`（退出码 14，`charged: no`），仍然不重发。
+- 未测：Veo Lite 4/6 s（`veo_3_1_*_s_lite_{4,6}s`，只对档位 3 开放），默认按未实测拒绝发送，需要 `--allow-unmeasured`。

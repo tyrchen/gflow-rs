@@ -8,13 +8,16 @@
 use std::path::{Path, PathBuf};
 
 use flow_wire::{
-    Envelope, MediaId, ProjectId, RpcCall, ShellTokens, WireError, redact_tokens,
+    Envelope, MediaId, ProjectId, RpcCall, ShellTokens, UNUSUAL_ACTIVITY_REASON, WireError,
+    WorkflowId, centred_crop, redact_tokens,
     rpc::{
-        self, Credits, ImageRecord, ImageRequest, ModelFamily, ProjectSummary, RecaptchaAction,
-        RecaptchaToken, UploadMime, UploadRequest,
+        self, Credits, GenerationRecord, ImageRecord, ImageRequest, ModelFamily, PollState,
+        ProjectSummary, RecaptchaAction, RecaptchaToken, UPSAMPLER_1080P, UploadMime,
+        UploadRequest, UpscaleRequest, VideoAspect, VideoInput, VideoRequest, VideoStart, record,
     },
 };
-use tokio::fs;
+use serde::Serialize;
+use tokio::{fs, time::Instant};
 use tracing::{info, warn};
 
 use crate::{
@@ -22,12 +25,18 @@ use crate::{
     chrome::{BrowserHandle, BrowserOptions, Visibility, find_chrome},
     config::Config,
     download,
+    ledger::{Ledger, LedgerEntry, LedgerEvent},
+    media::image_dimensions,
     paths::Layout,
     profile::{Profile, create_private_dir},
     session::Session,
     submit::{Decision, decide},
+    video::{Quote, VideoSpec},
     wire::{ReadFailure, WireClient},
 };
+
+/// How many ledger lines `finish_record` searches for the request behind a record.
+const LEDGER_LOOKBACK: usize = 2000;
 
 /// Largest image gf uploads (Flow's own limit is 20 MB).
 pub const MAX_UPLOAD_BYTES: u64 = 20 * 1024 * 1024;
@@ -43,6 +52,39 @@ pub struct Flow {
     visibility: Visibility,
     session: Option<(Session, ShellTokens)>,
     stats: FlowStats,
+    ledger: Ledger,
+    catalog: Option<Vec<ModelFamily>>,
+}
+
+/// A video Flow accepted.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoJob {
+    /// The client request id (the ledger key).
+    pub request: String,
+    /// The project.
+    pub project: ProjectId,
+    /// The generation record id to poll.
+    pub record_id: String,
+    /// The media id, when the submit reply named one.
+    pub media_id: Option<String>,
+    /// The price and key.
+    pub quote: Quote,
+    /// The balance read before the submit.
+    pub balance_before: u64,
+}
+
+/// A finished video job and what it cost.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settlement {
+    /// The finished record.
+    pub record: GenerationRecord,
+    /// The balance after it.
+    pub balance_after: u64,
+    /// What the balance moved by since the submit (other spending on the account in the meantime
+    /// is included).
+    pub charged: i64,
 }
 
 /// Counters of one connection, for diagnostics.
@@ -60,6 +102,7 @@ impl Flow {
     /// [`GfError::Network`] when the HTTP client cannot be built.
     pub fn new(profile: Profile, config: Config, layout: Layout) -> Result<Self> {
         let wire = WireClient::new(config.http_timeout(), config.proxy.as_deref())?;
+        let ledger = Ledger::new(layout.ledger_file());
         Ok(Self {
             profile,
             config,
@@ -69,6 +112,8 @@ impl Flow {
             visibility: Visibility::Headless,
             session: None,
             stats: FlowStats::default(),
+            ledger,
+            catalog: None,
         })
     }
 
@@ -218,29 +263,35 @@ impl Flow {
     ///
     /// Transport or [`GfError::Drift`] errors.
     pub async fn model_catalog(&mut self) -> Result<Vec<ModelFamily>> {
+        if let Some(cached) = &self.catalog {
+            return Ok(cached.clone());
+        }
         let envelope = self.read(&rpc::model_catalog()).await?;
-        self.decode("HTrJv", &envelope, rpc::parse_model_catalog)
-            .await
+        let families = self
+            .decode("HTrJv", &envelope, rpc::parse_model_catalog)
+            .await?;
+        self.catalog = Some(families.clone());
+        Ok(families)
     }
 
-    /// Flow's model catalog as the raw `HTrJv` payload (usage entries carry per-tier costs and
-    /// limits that are not decoded yet), with token-like strings redacted.
+    /// The raw, redacted payload of a read, for measuring reply shapes.
     ///
     /// # Errors
     ///
-    /// Transport errors, or [`GfError::Drift`] when the reply has no catalog frame.
-    pub async fn model_catalog_raw(&mut self) -> Result<serde_json::Value> {
-        let envelope = self.read(&rpc::model_catalog()).await?;
+    /// Transport errors, or [`GfError::Drift`] when the reply has no frame for the call.
+    pub async fn read_raw(&mut self, call: &RpcCall) -> Result<serde_json::Value> {
+        let envelope = self.read(call).await?;
+        let rpcid = call.rpcid;
         let payload = self
-            .decode("HTrJv", &envelope, |e| {
-                e.payload("HTrJv").cloned().ok_or_else(|| WireError::Drift {
-                    rpcid: "HTrJv".into(),
+            .decode(rpcid, &envelope, |e| {
+                e.payload(rpcid).cloned().ok_or_else(|| WireError::Drift {
+                    rpcid: rpcid.into(),
                     detail: "no reply frame".into(),
                 })
             })
             .await?;
         serde_json::from_str(&redact_tokens(&payload.to_string()))
-            .map_err(|e| GfError::Usage(format!("re-reading the redacted catalog: {e}")))
+            .map_err(|e| GfError::Usage(format!("re-reading the redacted reply: {e}")))
     }
 
     /// The account's most recent projects.
@@ -410,6 +461,35 @@ impl Flow {
     ///
     /// [`GfError::Usage`] for a file that is too large or not an image; submit errors otherwise.
     pub async fn upload_image(&mut self, project: &ProjectId, path: &Path) -> Result<MediaId> {
+        self.upload_file(project, path)
+            .await
+            .map(|(media, _)| media)
+    }
+
+    /// Upload a local image as a video start frame: its media id and its centred crop to
+    /// `aspect`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::upload_image`], and [`GfError::Usage`] when the image size cannot be read.
+    pub async fn upload_frame(
+        &mut self,
+        project: &ProjectId,
+        path: &Path,
+        aspect: VideoAspect,
+    ) -> Result<VideoStart> {
+        let (media_id, (width, height)) = self.upload_file(project, path).await?;
+        Ok(VideoStart {
+            media_id,
+            crop: centred_crop(width, height, aspect),
+        })
+    }
+
+    async fn upload_file(
+        &mut self,
+        project: &ProjectId,
+        path: &Path,
+    ) -> Result<(MediaId, (u32, u32))> {
         let meta = fs::metadata(path)
             .await
             .map_err(GfError::io(format!("reading {}", path.display())))?;
@@ -428,6 +508,8 @@ impl Flow {
                 path.display()
             ))
         })?;
+        let size = image_dimensions(&bytes)
+            .ok_or_else(|| GfError::Usage(format!("cannot read the size of {}", path.display())))?;
         let display_name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -446,11 +528,12 @@ impl Flow {
                 Ok(request.build(project, token))
             })
             .await?;
-        rpc::parse_uploaded_media(&envelope).map_err(|e| GfError::Indeterminate {
+        let media = rpc::parse_uploaded_media(&envelope).map_err(|e| GfError::Indeterminate {
             rpcid: "maseQ".into(),
             cause: format!("accepted, but {e}"),
             project: project.to_string(),
-        })
+        })?;
+        Ok((media, size))
     }
 
     /// Download one generated image into `dir`.
@@ -469,11 +552,405 @@ impl Flow {
         download::save(dir, &image.media_id, &bytes).await
     }
 
+    /// The price of `spec` on this account, with the balance it was read with.
+    ///
+    /// # Errors
+    ///
+    /// [`GfError::Usage`] / [`GfError::Credits`] when the request is not offered; transport errors.
+    pub async fn quote_video(&mut self, spec: &VideoSpec) -> Result<(Quote, Credits)> {
+        spec.validate()?;
+        let credits = self.credits().await?;
+        let tier = credits.tier.ok_or_else(|| {
+            GfError::Drift(WireError::Drift {
+                rpcid: "nzlxg".into(),
+                detail: "no pricing tier at [3]".into(),
+            })
+        })?;
+        let families = self.model_catalog().await?;
+        Ok((spec.quote(&families, tier)?, credits))
+    }
+
+    fn ledger_entry(
+        &self,
+        event: LedgerEvent,
+        request: &str,
+        project: &ProjectId,
+        quote: &Quote,
+    ) -> LedgerEntry {
+        LedgerEntry::new(
+            event,
+            request,
+            self.profile.name.as_str(),
+            project.as_str(),
+            &quote.wire_key,
+            quote.credits,
+        )
+    }
+
+    /// Append a ledger line after the send; a failure there must not fail the job.
+    async fn note(&self, entry: LedgerEntry) {
+        if let Err(e) = self.ledger.append(&entry).await {
+            warn!(error = %e, "could not write the ledger");
+        }
+    }
+
+    /// Run one billable write under the ledger: `pending` before (a failure to record it stops the
+    /// write), then the outcome.
+    async fn ledgered(
+        &mut self,
+        project: &ProjectId,
+        quote: &Quote,
+        request: &str,
+        balance: u64,
+        build: impl Fn(&RecaptchaToken) -> Result<RpcCall>,
+    ) -> Result<Envelope> {
+        let mut pending = self.ledger_entry(LedgerEvent::Pending, request, project, quote);
+        pending.balance = Some(balance);
+        self.ledger.append(&pending).await?;
+        let outcome = self
+            .submit(project, RecaptchaAction::VideoGeneration, build)
+            .await;
+        if let Err(e) = &outcome {
+            let event = match e {
+                GfError::Indeterminate { .. } => LedgerEvent::Indeterminate,
+                GfError::Refused | GfError::Rejected { .. } | GfError::ContentPolicy { .. } => {
+                    LedgerEvent::Refused
+                }
+                _ => LedgerEvent::NotSent,
+            };
+            let mut line = self.ledger_entry(event, request, project, quote);
+            line.note = Some(e.to_string().chars().take(200).collect());
+            self.note(line).await;
+        }
+        outcome
+    }
+
+    /// Submit a video: price it from the catalog, check it against `max_credits` and the balance,
+    /// record it, send it once.
+    ///
+    /// # Errors
+    ///
+    /// [`GfError::Credits`] over the cap or the balance; [`GfError::Usage`] for a start frame
+    /// that does not match `spec`; submit errors.
+    pub async fn submit_video(
+        &mut self,
+        project: &ProjectId,
+        prompt: &str,
+        spec: &VideoSpec,
+        start: Option<VideoStart>,
+        max_credits: u64,
+    ) -> Result<VideoJob> {
+        if spec.image_to_video != start.is_some() {
+            return Err(GfError::Usage(
+                "image-to-video needs exactly one start frame".into(),
+            ));
+        }
+        let (quote, credits) = self.quote_video(spec).await?;
+        if quote.credits > max_credits {
+            return Err(GfError::Credits(format!(
+                "{} costs {} credits, above the cap of {max_credits} (raise --max-credits or \
+                 maxCredits)",
+                quote.wire_key, quote.credits
+            )));
+        }
+        if quote.credits > credits.balance {
+            return Err(GfError::Credits(format!(
+                "{} needs {} credits; the balance is {}",
+                quote.wire_key, quote.credits, credits.balance
+            )));
+        }
+        let request_ids = (random_request_id(), random_request_id());
+        let batch_id = random_request_id();
+        let request = VideoRequest {
+            prompt: prompt.to_owned(),
+            wire_key: quote.wire_key.clone(),
+            aspect: spec.aspect,
+            input: match start {
+                Some(frame) => VideoInput::Frame(frame),
+                None => VideoInput::Text,
+            },
+            request_ids: request_ids.clone(),
+            batch_id,
+        };
+        let rpcid = request.rpcid();
+        let envelope = self
+            .ledgered(project, &quote, &request_ids.0, credits.balance, |token| {
+                Ok(request.build(project, token))
+            })
+            .await?;
+        let submitted = match rpc::submitted_record(&envelope, rpcid) {
+            Ok(record) => record,
+            Err(e) => {
+                self.record_incident(rpcid, &envelope).await;
+                let mut line =
+                    self.ledger_entry(LedgerEvent::Indeterminate, &request_ids.0, project, &quote);
+                line.note = Some(e.to_string());
+                self.note(line).await;
+                return Err(GfError::Indeterminate {
+                    rpcid: rpcid.into(),
+                    cause: format!("accepted, but {e}"),
+                    project: project.to_string(),
+                });
+            }
+        };
+        let mut line = self.ledger_entry(LedgerEvent::Accepted, &request_ids.0, project, &quote);
+        line.record_id = Some(submitted.record_id.clone());
+        self.note(line).await;
+        info!(record = %submitted.record_id, key = %quote.wire_key, credits = quote.credits, "video accepted");
+        Ok(VideoJob {
+            request: request_ids.0,
+            project: project.clone(),
+            record_id: submitted.record_id,
+            media_id: submitted.media_id,
+            quote,
+            balance_before: credits.balance,
+        })
+    }
+
+    /// One status read of `record_id`.
+    ///
+    /// # Errors
+    ///
+    /// Transport errors; [`GfError::Indeterminate`] when Flow refuses the read.
+    pub async fn poll_video(&mut self, project: &ProjectId, record_id: &str) -> Result<PollState> {
+        let envelope = self.read(&rpc::poll_status(record_id, project)).await?;
+        if envelope.has_reason("jwpduf", UNUSUAL_ACTIVITY_REASON) {
+            return Err(GfError::Indeterminate {
+                rpcid: "jwpduf".into(),
+                cause: "Flow refused the status read as unusual activity".into(),
+                project: project.to_string(),
+            });
+        }
+        Ok(rpc::poll_state(&envelope, record_id))
+    }
+
+    /// Poll until `record_id` is finished.
+    ///
+    /// # Errors
+    ///
+    /// [`GfError::GenerationFailed`] when Flow fails it; [`GfError::StillRunning`] after
+    /// `timeout`; read errors.
+    pub async fn wait_video(
+        &mut self,
+        project: &ProjectId,
+        record_id: &str,
+        timeout: std::time::Duration,
+    ) -> Result<GenerationRecord> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.poll_video(project, record_id).await? {
+                PollState::Done(record) => return Ok(record),
+                PollState::Failed(record) => {
+                    let message = match &record.status {
+                        rpc::GenerationStatus::Failed {
+                            message: Some(m),
+                            code,
+                            ..
+                        } => format!("{m} (code {code:?})"),
+                        other => format!("{other:?}"),
+                    };
+                    return Err(GfError::GenerationFailed {
+                        record_id: record_id.to_owned(),
+                        message,
+                    });
+                }
+                _ => {}
+            }
+            if Instant::now() >= deadline {
+                return Err(GfError::StillRunning {
+                    record_id: record_id.to_owned(),
+                    project: project.to_string(),
+                });
+            }
+            tokio::time::sleep(self.config.poll_interval()).await;
+        }
+    }
+
+    /// Wait for a job, then record what it cost (the balance difference) in the ledger.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::wait_video`]; a failed generation is recorded too.
+    pub async fn finish_video(
+        &mut self,
+        job: &VideoJob,
+        timeout: std::time::Duration,
+    ) -> Result<Settlement> {
+        let waited = match self.wait_video(&job.project, &job.record_id, timeout).await {
+            Err(e @ GfError::StillRunning { .. }) => return Err(e),
+            other => other,
+        };
+        let balance_after = self.credits().await.map(|c| c.balance);
+        let charged = balance_after
+            .as_ref()
+            .ok()
+            .map(|&after| balance_delta(job.balance_before, after));
+        let event = if waited.is_ok() {
+            LedgerEvent::Done
+        } else {
+            LedgerEvent::Failed
+        };
+        let mut line = self.ledger_entry(event, &job.request, &job.project, &job.quote);
+        line.record_id = Some(job.record_id.clone());
+        line.balance = balance_after.as_ref().ok().copied();
+        line.charged = charged;
+        self.note(line).await;
+        let record = waited?;
+        Ok(Settlement {
+            record,
+            balance_after: balance_after?,
+            charged: charged.unwrap_or_default(),
+        })
+    }
+
+    /// Wait for `record_id`; when the ledger holds the request that created it (a `--no-wait`
+    /// submit), settle it there as [`Self::finish_video`] does.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::wait_video`].
+    pub async fn finish_record(
+        &mut self,
+        project: &ProjectId,
+        record_id: &str,
+        timeout: std::time::Duration,
+    ) -> Result<GenerationRecord> {
+        let entries = self.ledger.tail(LEDGER_LOOKBACK).await.unwrap_or_default();
+        let accepted = entries.iter().rev().find(|e| {
+            e.event == LedgerEvent::Accepted && e.record_id.as_deref() == Some(record_id)
+        });
+        let settled = accepted.is_some_and(|a| {
+            entries.iter().any(|e| {
+                e.request == a.request && matches!(e.event, LedgerEvent::Done | LedgerEvent::Failed)
+            })
+        });
+        let pending = accepted.and_then(|a| {
+            entries
+                .iter()
+                .find(|e| e.request == a.request && e.event == LedgerEvent::Pending)
+        });
+        match (accepted, pending, settled) {
+            (Some(accepted), Some(pending), false) if accepted.project == project.as_str() => {
+                let job = VideoJob {
+                    request: accepted.request.clone(),
+                    project: project.clone(),
+                    record_id: record_id.to_owned(),
+                    media_id: None,
+                    quote: Quote {
+                        wire_key: accepted.wire_key.clone(),
+                        credits: accepted.estimate,
+                        tier: 0,
+                    },
+                    balance_before: pending.balance.unwrap_or_default(),
+                };
+                self.finish_video(&job, timeout).await.map(|s| s.record)
+            }
+            _ => self.wait_video(project, record_id, timeout).await,
+        }
+    }
+
+    /// Download a finished clip's original mp4 into `dir` as `<record_id>.mp4`.
+    ///
+    /// # Errors
+    ///
+    /// [`GfError::Drift`] when Flow names no mp4; [`GfError::Download`] on a fetch failure.
+    pub async fn download_video(
+        &mut self,
+        project: &ProjectId,
+        record_id: &str,
+        dir: &Path,
+    ) -> Result<PathBuf> {
+        let envelope = self.read(&rpc::read_media(record_id, project)).await?;
+        let Some(url) = rpc::original_video_url(&envelope, record_id) else {
+            self.record_incident("as29s", &envelope).await;
+            return Err(GfError::Drift(WireError::Drift {
+                rpcid: "as29s".into(),
+                detail: format!(
+                    "no original mp4 named for {record_id} (is the clip finished and in this \
+                     project?)"
+                ),
+            }));
+        };
+        let size = record::stated_size(&envelope, record_id);
+        let bytes =
+            download::fetch(self.wire.http(), &url, size, download::MAX_VIDEO_BYTES).await?;
+        download::save(dir, record_id, &bytes).await
+    }
+
+    /// Request the free 1080p export of a finished clip; the job polls the record it appears under
+    /// (`<workflow>_upsampled`).
+    ///
+    /// # Errors
+    ///
+    /// [`GfError::Usage`] when the clip is not finished; submit errors.
+    pub async fn upscale_1080p(
+        &mut self,
+        project: &ProjectId,
+        workflow: &WorkflowId,
+        aspect: VideoAspect,
+    ) -> Result<VideoJob> {
+        let PollState::Done(source) = self.poll_video(project, workflow.as_str()).await? else {
+            return Err(GfError::Usage(format!(
+                "{workflow} is not a finished clip in project {project}"
+            )));
+        };
+        let media_id: MediaId = source
+            .media_id
+            .as_deref()
+            .and_then(|m| m.parse().ok())
+            .ok_or_else(|| GfError::Usage(format!("{workflow} carries no media id")))?;
+        let request = UpscaleRequest {
+            workflow_id: workflow.clone(),
+            media_id,
+            aspect,
+            request_id: random_request_id(),
+            batch_id: random_request_id(),
+        };
+        let credits = self.credits().await?;
+        let quote = Quote {
+            wire_key: UPSAMPLER_1080P.into(),
+            credits: 0,
+            tier: credits.tier.unwrap_or_default(),
+        };
+        let request_id = request.request_id.clone();
+        self.ledgered(project, &quote, &request_id, credits.balance, |token| {
+            Ok(request.build(project, token))
+        })
+        .await?;
+        let record_id = request.result_record_id();
+        let mut line = self.ledger_entry(LedgerEvent::Accepted, &request_id, project, &quote);
+        line.record_id = Some(record_id.clone());
+        self.note(line).await;
+        Ok(VideoJob {
+            request: request_id,
+            project: project.clone(),
+            record_id,
+            media_id: None,
+            quote,
+            balance_before: credits.balance,
+        })
+    }
+
+    /// The ledger.
+    #[must_use]
+    pub const fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+
     /// Stop the browser, if one was started (Chrome then persists rotated cookies).
     pub async fn close(mut self) {
         if let Some(browser) = self.browser.take() {
             browser.shutdown().await;
         }
+    }
+}
+
+/// `before - after` as a signed number of credits.
+fn balance_delta(before: u64, after: u64) -> i64 {
+    if before >= after {
+        i64::try_from(before - after).unwrap_or(i64::MAX)
+    } else {
+        i64::try_from(after - before).map_or(i64::MIN, |gain| -gain)
     }
 }
 

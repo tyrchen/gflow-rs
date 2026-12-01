@@ -21,10 +21,13 @@ pub mod config;
 pub mod download;
 pub mod error;
 pub mod flow;
+pub mod ledger;
+pub mod media;
 pub mod paths;
 pub mod profile;
 pub mod session;
 pub mod submit;
+pub mod video;
 pub mod wire;
 
 pub use error::{Charged, GfError, NextAction, Result};

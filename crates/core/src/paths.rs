@@ -57,6 +57,12 @@ impl Layout {
         self.data_dir.join("default-profile")
     }
 
+    /// The credit ledger.
+    #[must_use]
+    pub fn ledger_file(&self) -> PathBuf {
+        self.data_dir.join("ledger.jsonl")
+    }
+
     /// Where redacted unexpected replies are kept for diagnosis.
     #[must_use]
     pub fn incidents_dir(&self) -> PathBuf {

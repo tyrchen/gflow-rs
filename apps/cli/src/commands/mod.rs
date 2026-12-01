@@ -5,6 +5,7 @@ mod auth;
 mod dev;
 mod image;
 mod project;
+mod video;
 
 use flow_wire::ProjectId;
 use gf_core::{
@@ -63,6 +64,8 @@ pub async fn run(cli: Cli, out: &Output) -> Result<()> {
         Command::Project(cmd) => project::run(&ctx, cmd).await,
         Command::Upload(args) => image::upload(&ctx, args).await,
         Command::Image(cmd) => image::run(&ctx, cmd).await,
+        Command::Video(cmd) => video::run(&ctx, cmd).await,
+        Command::Ledger { lines } => account::ledger(&ctx, usize::from(lines)).await,
         Command::Dev(cmd) => dev::run(&ctx, cmd).await,
     }
 }

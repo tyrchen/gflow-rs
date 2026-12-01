@@ -28,6 +28,10 @@ pub struct Config {
     pub poll_interval_secs: u64,
     /// How long one Chrome navigation may take.
     pub navigation_timeout_secs: u64,
+    /// The most credits one command may spend without an explicit `--max-credits`.
+    pub max_credits: u64,
+    /// How long `video gen` waits for a clip before handing back its record id.
+    pub video_timeout_secs: u64,
     /// An HTTP(S) proxy (`http://127.0.0.1:7890`) used by **both** Chrome and the HTTP client, so
     /// the token and the request leave by the same route. Unset: both connect directly (Chrome
     /// ignores the system proxy).
@@ -42,6 +46,8 @@ impl Default for Config {
             http_timeout_secs: 120,
             poll_interval_secs: 5,
             navigation_timeout_secs: 45,
+            max_credits: 50,
+            video_timeout_secs: 900,
             proxy: None,
         }
     }
@@ -91,6 +97,8 @@ impl Config {
             300,
             "navigationTimeoutSecs",
         )?;
+        in_range(self.max_credits, 0, 100_000, "maxCredits")?;
+        in_range(self.video_timeout_secs, 30, 7200, "videoTimeoutSecs")?;
         if let Some(proxy) = &self.proxy {
             validate_proxy(proxy)?;
         }
@@ -107,6 +115,12 @@ impl Config {
     #[must_use]
     pub const fn poll_interval(&self) -> Duration {
         Duration::from_secs(self.poll_interval_secs)
+    }
+
+    /// [`Self::video_timeout_secs`] as a duration.
+    #[must_use]
+    pub const fn video_timeout(&self) -> Duration {
+        Duration::from_secs(self.video_timeout_secs)
     }
 
     /// [`Self::navigation_timeout_secs`] as a duration.

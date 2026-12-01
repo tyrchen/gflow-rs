@@ -4,10 +4,13 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 use flow_wire::{
-    ProjectId,
-    rpc::{ImageAspect, ImageModel},
+    ProjectId, WorkflowId,
+    rpc::{ImageAspect, ImageModel, VideoAspect},
 };
-use gf_core::profile::ProfileName;
+use gf_core::{
+    profile::ProfileName,
+    video::{Resolution, VideoModel},
+};
 
 /// Make videos with your Google Flow credits.
 #[derive(Debug, Parser)]
@@ -43,6 +46,15 @@ pub enum Command {
     /// Generate images (they spend the daily image quota, not credits).
     #[command(subcommand)]
     Image(ImageCommand),
+    /// Generate, follow and download videos (they spend credits).
+    #[command(subcommand)]
+    Video(VideoCommand),
+    /// Show the credit ledger: every billable request gf sent, and what it cost.
+    Ledger {
+        /// How many lines.
+        #[arg(short = 'n', long, default_value_t = 20, value_parser = clap::value_parser!(u16).range(1..=1000))]
+        lines: u16,
+    },
     /// Measurement tools for Flow's wire protocol.
     #[command(subcommand)]
     Dev(DevCommand),
@@ -153,6 +165,104 @@ pub struct ImageGenArgs {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum VideoCommand {
+    /// Generate a clip from a prompt (text-to-video) or from a start frame (image-to-video).
+    Gen(VideoGenArgs),
+    /// Show where a generation stands.
+    Status(RecordArgs),
+    /// Wait for a generation to finish.
+    Wait {
+        #[command(flatten)]
+        record: RecordArgs,
+        /// How long to wait, in seconds (default: videoTimeoutSecs).
+        #[arg(long, value_parser = clap::value_parser!(u64).range(10..=7200))]
+        timeout: Option<u64>,
+    },
+    /// Download a finished clip.
+    Download {
+        #[command(flatten)]
+        record: RecordArgs,
+        /// The directory (default: outputDir/videos).
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// Export a finished clip at 1080p (0 credits) and download it.
+    Upscale {
+        /// The clip's workflow id (`recordId` in `gf video gen --json`).
+        workflow: WorkflowId,
+        /// The clip's aspect ratio.
+        #[arg(short, long, default_value = "16:9")]
+        aspect: VideoAspect,
+        /// The directory (default: outputDir/videos).
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Show the browser window.
+        #[arg(long)]
+        headed: bool,
+        #[command(flatten)]
+        project: ProjectArg,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct RecordArgs {
+    /// The record id (a workflow id, or `<workflow>_upsampled`).
+    #[arg(value_parser = record_id)]
+    pub record: String,
+    #[command(flatten)]
+    pub project: ProjectArg,
+}
+
+#[derive(Debug, Args)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent command-line switches"
+)]
+pub struct VideoGenArgs {
+    /// The prompt.
+    #[arg(value_parser = prompt)]
+    pub prompt: String,
+    /// A start frame: a local image (uploaded first) or the media id of an image in the project.
+    #[arg(short, long, value_name = "FILE|MEDIA_ID")]
+    pub frame: Option<String>,
+    /// The model.
+    #[arg(short, long, default_value = "omni-1.2")]
+    pub model: VideoModel,
+    /// The aspect ratio (16:9 or 9:16).
+    #[arg(short, long, default_value = "16:9")]
+    pub aspect: VideoAspect,
+    /// The length in seconds (omni-1.2: 3-15; veo-lite: 4, 6, 8).
+    #[arg(short, long, default_value_t = 8, value_parser = clap::value_parser!(u8).range(3..=15))]
+    pub duration: u8,
+    /// The resolution (360p drafts cost a third; omni-1.2 only).
+    #[arg(short, long, default_value = "720p")]
+    pub resolution: Resolution,
+    /// The most credits this command may spend (default: maxCredits).
+    #[arg(long)]
+    pub max_credits: Option<u64>,
+    /// Print the price and send nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Return right after Flow accepts the request (exit 4) instead of waiting for the clip.
+    #[arg(long)]
+    pub no_wait: bool,
+    /// How long to wait for the clip, in seconds (default: videoTimeoutSecs).
+    #[arg(long, value_parser = clap::value_parser!(u64).range(10..=7200))]
+    pub timeout: Option<u64>,
+    /// Where to save the clip (default: outputDir/videos).
+    #[arg(short, long)]
+    pub out: Option<PathBuf>,
+    /// Send a request shape that was never measured on the live service.
+    #[arg(long)]
+    pub allow_unmeasured: bool,
+    /// Show the browser window.
+    #[arg(long)]
+    pub headed: bool,
+    #[command(flatten)]
+    pub project: ProjectArg,
+}
+
+#[derive(Debug, Subcommand)]
 pub enum DevCommand {
     /// Record Flow's batchexecute traffic while you use Flow in a Chrome window (redacted JSONL).
     Capture {
@@ -160,11 +270,15 @@ pub enum DevCommand {
         #[arg(short, long, default_value = "gf-capture.jsonl")]
         out: PathBuf,
     },
-    /// Save Flow's raw model catalog (HTrJv), for analysing per-model costs and limits.
-    Catalog {
-        /// The output file.
-        #[arg(short, long, default_value = "gf-catalog.json")]
-        out: PathBuf,
+    /// Print (or save) the raw, redacted reply of a read, for measuring reply shapes.
+    Read {
+        /// What to read.
+        what: RawRead,
+        /// Save to this file instead of printing.
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        #[command(flatten)]
+        project: ProjectArg,
     },
     /// Measure how often headless reCAPTCHA tokens are accepted: N one-image generations.
     MintProbe {
@@ -179,11 +293,34 @@ pub enum DevCommand {
     },
 }
 
+/// A read whose raw reply `gf dev read` shows.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum RawRead {
+    /// `nzlxg`: the balance.
+    Credits,
+    /// `HTrJv`: the model catalog.
+    Catalog,
+    /// `UpteDb`: the project list.
+    Projects,
+    /// `Zzl0ze`: every record in a project.
+    Contents,
+}
+
 const MAX_PROMPT_BYTES: usize = 4000;
 const MAX_TITLE_BYTES: usize = 200;
 
 fn prompt(s: &str) -> Result<String, String> {
     bounded_text(s, MAX_PROMPT_BYTES, "prompt")
+}
+
+/// A workflow id, optionally with Flow's `_upsampled` suffix.
+fn record_id(s: &str) -> Result<String, String> {
+    let base = s.strip_suffix("_upsampled").unwrap_or(s);
+    if flow_wire::is_uuid(base) {
+        Ok(s.to_ascii_lowercase())
+    } else {
+        Err(format!("{s:?} is not a record id"))
+    }
 }
 
 fn title(s: &str) -> Result<String, String> {

@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use flow_wire::rpc::{ImageAspect, ImageModel, ImageRequest};
+use flow_wire::rpc::{self, ImageAspect, ImageModel, ImageRequest};
 use gf_core::{
     GfError, Result,
     chrome::{Visibility, capture, find_chrome},
@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{Context, resolve_project, with_flow};
-use crate::cli::DevCommand;
+use crate::cli::{DevCommand, RawRead};
 
 const PROBE_PROMPT: &str =
     "a small white ceramic cup on a wooden table, soft morning daylight, plain background";
@@ -39,27 +39,48 @@ pub async fn run(ctx: &Context<'_>, cmd: DevCommand) -> Result<()> {
             });
             Ok(())
         }
-        DevCommand::Catalog { out } => {
-            let raw = with_flow(ctx.flow().await?, async |flow| {
-                flow.model_catalog_raw().await
-            })
-            .await?;
-            let text = serde_json::to_string_pretty(&raw)
-                .map_err(|e| GfError::Usage(format!("encoding the catalog: {e}")))?;
-            tokio::fs::write(&out, text)
-                .await
-                .map_err(GfError::io(format!("writing {}", out.display())))?;
-            ctx.out.ok(&json!({ "file": out }), || {
-                format!("catalog saved to {}", out.display())
-            });
-            Ok(())
-        }
+        DevCommand::Read { what, out, project } => read(ctx, what, out, project.project).await,
         DevCommand::MintProbe {
             runs,
             headed,
             project,
         } => mint_probe(ctx, runs, headed, project.project).await,
     }
+}
+
+async fn read(
+    ctx: &Context<'_>,
+    what: RawRead,
+    out: Option<std::path::PathBuf>,
+    project: Option<flow_wire::ProjectId>,
+) -> Result<()> {
+    let printer = ctx.out;
+    let raw = with_flow(ctx.flow().await?, async |flow| {
+        let call = match what {
+            RawRead::Credits => rpc::credits(),
+            RawRead::Catalog => rpc::model_catalog(),
+            RawRead::Projects => rpc::list_projects(),
+            RawRead::Contents => {
+                rpc::project_contents(&resolve_project(flow, project, printer).await?)
+            }
+        };
+        flow.read_raw(&call).await
+    })
+    .await?;
+    let text =
+        serde_json::to_string_pretty(&raw).map_err(|e| GfError::Usage(format!("encoding: {e}")))?;
+    match out {
+        Some(path) => {
+            tokio::fs::write(&path, text)
+                .await
+                .map_err(GfError::io(format!("writing {}", path.display())))?;
+            printer.ok(&json!({ "file": path }), || {
+                format!("saved to {}", path.display())
+            });
+        }
+        None => printer.ok(&json!({ "payload": raw }), || text),
+    }
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]

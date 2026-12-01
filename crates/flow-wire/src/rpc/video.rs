@@ -64,6 +64,19 @@ pub struct VideoStart {
     pub crop: CropBox,
 }
 
+/// What a video starts from.
+///
+/// Neither form carries a duration: the wire key names the length (`macaron_cookie_t2v_3s_360p`).
+/// Measured 2026-12-01: without a duration slot, Omni 1.2 t2v 3 s and 4 s and i2v 3 s rendered at
+/// exactly the key's length; with one, Flow answered `INVALID_ARGUMENT` for 3 s (t2v and i2v).
+#[derive(Debug, Clone, PartialEq)]
+pub enum VideoInput {
+    /// Text-to-video (`YhhmEf`).
+    Text,
+    /// Image-to-video (`eb1hJf`) from a start frame.
+    Frame(VideoStart),
+}
+
 /// One video generation. Which wire key to send is decided by the caller's measured catalog.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VideoRequest {
@@ -73,10 +86,8 @@ pub struct VideoRequest {
     pub wire_key: String,
     /// The aspect ratio.
     pub aspect: VideoAspect,
-    /// The duration slot, for keys that carry one.
-    pub duration: Option<u8>,
-    /// The start frame; `Some` makes this an image-to-video request.
-    pub start: Option<VideoStart>,
+    /// Text or a start frame.
+    pub input: VideoInput,
     /// Two client request ids (upper-case UUIDs).
     pub request_ids: (String, String),
     /// The batch id (upper-case UUID).
@@ -86,20 +97,18 @@ pub struct VideoRequest {
 impl VideoRequest {
     /// The rpc id this request is sent as.
     #[must_use]
-    pub fn rpcid(&self) -> &'static str {
-        if self.start.is_some() {
-            "eb1hJf"
-        } else {
-            "YhhmEf"
+    pub const fn rpcid(&self) -> &'static str {
+        match self.input {
+            VideoInput::Text => "YhhmEf",
+            VideoInput::Frame(_) => "eb1hJf",
         }
     }
 
     /// The call: `[[item], ctx, [batch_id, 1]]`.
     ///
-    /// t2v item: `[[null, null, [[[prompt]]]], key, aspect, null, ids(, null, null, [duration])]`
-    /// (captured and replayed 2026-11-27). i2v item: `[…, key, aspect, null,
-    /// [null, start_media, null, null, null, crop], ids]`; a duration tail on i2v follows the t2v
-    /// form by analogy and is only sent for keys the catalog marks measured.
+    /// t2v item: `[[null, null, [[[prompt]]]], key, aspect, null, ids]`. i2v item: `[…, key,
+    /// aspect, null, [null, start_media, null, null, null, crop], ids]` (Veo Lite measured
+    /// 2026-11-27, Omni 1.2 on 2026-12-01).
     #[must_use]
     pub fn build(&self, project: &ProjectId, token: &RecaptchaToken) -> RpcCall {
         let prompt = json!([null, null, [[[self.prompt]]]]);
@@ -117,19 +126,19 @@ impl VideoRequest {
             json!(self.aspect.slot()),
             Value::Null,
         ];
-        if let Some(start) = &self.start {
-            item.push(json!([
-                null,
-                start.media_id.as_str(),
-                null,
-                null,
-                null,
-                start.crop.to_wire()
-            ]));
-        }
-        item.push(ids);
-        if let Some(duration) = self.duration {
-            item.extend([Value::Null, Value::Null, json!([duration])]);
+        match &self.input {
+            VideoInput::Text => item.push(ids),
+            VideoInput::Frame(start) => {
+                item.push(json!([
+                    null,
+                    start.media_id.as_str(),
+                    null,
+                    null,
+                    null,
+                    start.crop.to_wire()
+                ]));
+                item.push(ids);
+            }
         }
         let payload = json!([[item], project_context(project, token), [self.batch_id, 1]]);
         RpcCall::from_path(self.rpcid(), payload, format!("/project/{project}"))
@@ -190,32 +199,28 @@ mod tests {
     const P: &str = "22222222-2222-4222-8222-222222222222";
     const M: &str = "33333333-3333-4333-8333-333333333333";
 
-    fn request(start: Option<VideoStart>, duration: Option<u8>) -> VideoRequest {
+    fn request(input: VideoInput) -> VideoRequest {
         VideoRequest {
             prompt: "rain on a window".into(),
             wire_key: "macaron_cookie_t2v_4s_360p".into(),
             aspect: VideoAspect::Landscape,
-            duration,
-            start,
+            input,
             request_ids: ("R1".into(), "R2".into()),
             batch_id: "B".into(),
         }
     }
 
     #[test]
-    fn test_should_build_captured_t2v_frame_with_duration_tail() {
-        let call =
-            request(None, Some(4)).build(&P.parse().expect("id"), &RecaptchaToken::new("t".into()));
+    fn test_should_build_t2v_frame_without_duration() {
+        let call = request(VideoInput::Text)
+            .build(&P.parse().expect("id"), &RecaptchaToken::new("t".into()));
         assert_eq!(call.rpcid, "YhhmEf");
         let item = json!([
             [null, null, [[["rain on a window"]]]],
             "macaron_cookie_t2v_4s_360p",
             2,
             null,
-            [null, null, null, null, "R1", "R2"],
-            null,
-            null,
-            [4]
+            [null, null, null, null, "R1", "R2"]
         ]);
         assert_eq!(call.payload[0], json!([item]));
         assert_eq!(call.payload[2], json!(["B", 1]));
@@ -227,7 +232,7 @@ mod tests {
             media_id: M.parse().expect("id"),
             crop: centred_crop(720, 1280, VideoAspect::Portrait),
         };
-        let mut req = request(Some(start), None);
+        let mut req = request(VideoInput::Frame(start));
         req.aspect = VideoAspect::Portrait;
         req.wire_key = "veo_3_1_i2v_lite".into();
         let call = req.build(&P.parse().expect("id"), &RecaptchaToken::new("t".into()));

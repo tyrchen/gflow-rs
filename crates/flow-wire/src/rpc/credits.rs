@@ -22,6 +22,11 @@ pub struct Credits {
     /// When the allowance refreshes, in Unix seconds, when Flow says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refreshes_at: Option<i64>,
+    /// The pricing tier (`1`–`3`) the model catalog's per-tier costs are keyed by, read from
+    /// `[3]`: 1 on a 50-credit account without an AI plan (whose catalog prices no 11–15 s Omni
+    /// clip), 3 on a 25,000-credit Ultra account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tier: Option<u8>,
 }
 
 impl Credits {
@@ -49,9 +54,13 @@ impl Credits {
             _ => None,
         }
         .ok_or_else(|| WireError::drift(RPC, "[0] is not a non-negative integer balance"))?;
+        let tier = jspb::i64_at(payload, &[3])
+            .and_then(|t| u8::try_from(t).ok())
+            .filter(|t| (1..=3).contains(t));
         Ok(Self {
             balance,
             refreshes_at: jspb::i64_at(payload, &[6, 0]),
+            tier,
         })
     }
 }
@@ -77,6 +86,7 @@ mod tests {
 
     #[rstest]
     #[case(json!([50, 3, 8, 1, null, 50, [1_764_000_000]]), 50, Some(1_764_000_000))]
+    #[case(json!([25050, 2, 3, 3, null, 25050, [1_798_492_266, 841_000_000]]), 25050, Some(1_798_492_266))]
     #[case(json!([null, 1, 2, 2, null, null, [1_764_000_000]]), 0, Some(1_764_000_000))]
     #[case(json!([null, null, 2, 2, null, null, []]), 0, None)]
     fn test_should_parse_balance(
@@ -86,6 +96,14 @@ mod tests {
     ) {
         let c = Credits::from_payload(&payload).expect("parse");
         assert_eq!((c.balance, c.refreshes_at), (balance, refresh));
+    }
+
+    #[test]
+    fn test_should_read_tier() {
+        let tier = |p: Value| Credits::from_payload(&p).expect("parse").tier;
+        assert_eq!(tier(json!([25050, 2, 3, 3, null, 25050, []])), Some(3));
+        assert_eq!(tier(json!([50, 3, 8, 1, null, 50, []])), Some(1));
+        assert_eq!(tier(json!([50, 3, 8, 9, null, 50, []])), None);
     }
 
     #[rstest]

@@ -22,7 +22,7 @@ pub mod record;
 mod upload;
 mod video;
 
-pub use catalog::{CivilDate, ModelFamily, model_catalog, parse_model_catalog};
+pub use catalog::{CivilDate, ModelFamily, Usage, find_usage, model_catalog, parse_model_catalog};
 pub use common::{RecaptchaAction, RecaptchaToken, new_request_id};
 pub use credits::{Credits, credits};
 pub use image::{
@@ -37,4 +37,6 @@ pub use record::{
     GenerationRecord, GenerationStatus, PollState, original_video_url, poll_state, submitted_record,
 };
 pub use upload::{UploadMime, UploadRequest, parse_uploaded_media};
-pub use video::{UPSAMPLER_1080P, UpscaleRequest, VideoAspect, VideoRequest, VideoStart};
+pub use video::{
+    UPSAMPLER_1080P, UpscaleRequest, VideoAspect, VideoInput, VideoRequest, VideoStart,
+};

@@ -10,6 +10,9 @@ use crate::{Envelope, rpc::record};
 /// Flow's anti-abuse refusal reason. On a submit it means nothing was billed.
 pub const UNUSUAL_ACTIVITY_REASON: &str = "PUBLIC_ERROR_UNUSUAL_ACTIVITY";
 
+/// The gRPC status of a malformed request.
+const INVALID_ARGUMENT: i64 = 3;
+
 /// Flow's content-safety refusal reasons. Final: never resent.
 pub const CONTENT_SAFETY_REASONS: [&str; 4] = [
     "PUBLIC_ERROR_UNSAFE_GENERATION",
@@ -26,6 +29,11 @@ pub enum SubmitOutcome {
     Accepted(Envelope),
     /// Flow refused the request as unusual activity and nothing was billed.
     RefusedNotBilled,
+    /// Flow rejected the request itself as malformed (a single `INVALID_ARGUMENT` error frame and
+    /// no generation record). Not billed: measured three times on 2026-12-01 (`ogiZ0b` and
+    /// `eb1hJf`, balance unchanged). The request shape is wrong; resending it would fail the same
+    /// way.
+    Rejected,
     /// Flow refused the content. Final; not billed.
     ContentPolicy {
         /// The safety reason Flow named.
@@ -75,8 +83,13 @@ pub fn classify_reply(rpcid: &str, status: Option<u16>, body: &str) -> SubmitOut
     }
     if let Some(first) = errors.first() {
         let unusual = first.reasons.iter().any(|r| r == UNUSUAL_ACTIVITY_REASON);
-        if errors.len() == 1 && unusual && !has_generation_record(&envelope) {
-            return SubmitOutcome::RefusedNotBilled;
+        if errors.len() == 1 && !has_generation_record(&envelope) {
+            if unusual {
+                return SubmitOutcome::RefusedNotBilled;
+            }
+            if first.code == Some(INVALID_ARGUMENT) && first.reasons.is_empty() {
+                return SubmitOutcome::Rejected;
+            }
         }
         let reasons: Vec<String> = errors.iter().flat_map(|e| e.reasons.clone()).collect();
         let cause = if unusual {
@@ -144,6 +157,16 @@ mod tests {
         assert_eq!(
             classify_reply("YhhmEf", Some(200), &body),
             SubmitOutcome::RefusedNotBilled
+        );
+    }
+
+    #[test]
+    fn test_should_mark_bare_invalid_argument_as_rejected() {
+        let body = r#")]}'
+[["wrb.fr","eb1hJf",null,null,null,[3],"generic"]]"#;
+        assert_eq!(
+            classify_reply("eb1hJf", Some(200), body),
+            SubmitOutcome::Rejected
         );
     }
 

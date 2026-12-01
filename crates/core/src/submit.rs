@@ -37,6 +37,9 @@ pub fn decide(rpcid: &str, project: &str, reply: WriteReply, attempt: u8) -> Dec
         SubmitOutcome::Accepted(envelope) => Decision::Accepted(envelope),
         SubmitOutcome::RefusedNotBilled if attempt == 0 => Decision::RetryFresh,
         SubmitOutcome::RefusedNotBilled => Decision::Fail(GfError::Refused),
+        SubmitOutcome::Rejected => Decision::Fail(GfError::Rejected {
+            rpcid: rpcid.to_owned(),
+        }),
         SubmitOutcome::ContentPolicy { reason } => {
             Decision::Fail(GfError::ContentPolicy { reason })
         }

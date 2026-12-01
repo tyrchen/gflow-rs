@@ -13,6 +13,8 @@ pub type Result<T, E = GfError> = std::result::Result<T, E>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Charged {
+    /// Flow accepted the billable request.
+    Yes,
     /// Nothing billable reached Flow, or Flow said it billed nothing.
     No,
     /// The request reached Flow and the outcome is unknown.
@@ -66,6 +68,15 @@ pub enum GfError {
          retrying"
     )]
     Refused,
+    /// Flow rejected the request as malformed. Nothing was billed.
+    #[error(
+        "Flow rejected {rpcid} as an invalid request (not billed): this request shape does not \
+         match what Flow expects"
+    )]
+    Rejected {
+        /// The rpc id.
+        rpcid: String,
+    },
     /// Flow refused the content. Nothing was billed.
     #[error("Flow refused the content: {reason} (not billed); change the prompt or references")]
     ContentPolicy {
@@ -87,6 +98,25 @@ pub enum GfError {
         cause: String,
         /// The project to check.
         project: String,
+    },
+    /// Flow accepted the request and the generation is still running.
+    #[error(
+        "{record_id} is still rendering; check later with `gf video wait {record_id} --project \
+         {project}`"
+    )]
+    StillRunning {
+        /// The record to poll.
+        record_id: String,
+        /// Its project.
+        project: String,
+    },
+    /// Flow failed the generation.
+    #[error("Flow failed the generation {record_id}: {message}")]
+    GenerationFailed {
+        /// The record.
+        record_id: String,
+        /// Flow's reason.
+        message: String,
     },
     /// Flow's reply did not have the measured shape.
     #[error("Flow's reply changed shape: {0}")]
@@ -138,13 +168,15 @@ impl GfError {
         match self {
             Self::Usage(_) | Self::Unmeasured(_) => 2,
             Self::NoProfile(_) | Self::SignedOut { .. } => 3,
+            Self::StillRunning { .. } => 4,
             Self::Refused => 10,
             Self::ContentPolicy { .. } => 11,
             Self::Credits(_) => 12,
             Self::Indeterminate { .. } => 13,
-            Self::Drift(_) => 14,
+            Self::Drift(_) | Self::Rejected { .. } => 14,
             Self::Chrome(_) | Self::ProfileInUse(_) => 15,
             Self::RateLimited { .. }
+            | Self::GenerationFailed { .. }
             | Self::Cdp(_)
             | Self::Network(_)
             | Self::Download(_)
@@ -156,7 +188,8 @@ impl GfError {
     #[must_use]
     pub const fn charged(&self) -> Charged {
         match self {
-            Self::Indeterminate { .. } => Charged::Maybe,
+            Self::StillRunning { .. } => Charged::Yes,
+            Self::Indeterminate { .. } | Self::GenerationFailed { .. } => Charged::Maybe,
             _ => Charged::No,
         }
     }
@@ -171,10 +204,13 @@ impl GfError {
             | Self::Credits(_) => NextAction::FixInput,
             Self::NoProfile(_) | Self::SignedOut { .. } => NextAction::Reauth,
             Self::Indeterminate { .. } => NextAction::Reconcile,
-            Self::Refused | Self::RateLimited { .. } => NextAction::Wait,
-            Self::Drift(_) => NextAction::Report,
+            Self::Refused | Self::RateLimited { .. } | Self::StillRunning { .. } => {
+                NextAction::Wait
+            }
+            Self::Drift(_) | Self::Rejected { .. } => NextAction::Report,
             Self::Chrome(_) => NextAction::Install,
-            Self::ProfileInUse(_)
+            Self::GenerationFailed { .. }
+            | Self::ProfileInUse(_)
             | Self::Cdp(_)
             | Self::Network(_)
             | Self::Download(_)
@@ -195,6 +231,9 @@ impl GfError {
             Self::Credits(_) => "credits",
             Self::Indeterminate { .. } => "indeterminate",
             Self::Drift(_) => "wire_drift",
+            Self::Rejected { .. } => "rejected",
+            Self::StillRunning { .. } => "still_running",
+            Self::GenerationFailed { .. } => "generation_failed",
             Self::RateLimited { .. } => "rate_limited",
             Self::Chrome(_) => "chrome_unavailable",
             Self::ProfileInUse(_) => "profile_in_use",
