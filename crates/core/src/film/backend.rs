@@ -17,6 +17,7 @@ use crate::{
     Result,
     config::Config,
     flow::{Flow, Settlement, VideoJob},
+    lyria::MusicModel,
     video::VideoSpec,
 };
 
@@ -69,6 +70,8 @@ pub trait FilmBackend {
         workflow: &WorkflowId,
         aspect: VideoAspect,
     ) -> Result<VideoJob>;
+    /// See [`Flow::compose_music`].
+    async fn compose_music(&mut self, model: MusicModel, prompt: &str) -> Result<Vec<u8>>;
 }
 
 impl FilmBackend for Flow {
@@ -135,5 +138,9 @@ impl FilmBackend for Flow {
         aspect: VideoAspect,
     ) -> Result<VideoJob> {
         Self::upscale_1080p(self, project, workflow, aspect).await
+    }
+
+    async fn compose_music(&mut self, model: MusicModel, prompt: &str) -> Result<Vec<u8>> {
+        Self::compose_music(self, model, prompt).await
     }
 }

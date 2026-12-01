@@ -91,6 +91,24 @@ film.film/
 - ffmpeg **concat 滤镜**（不用 concat demuxer），固定 `-r 24 -fps_mode cfr`，按最大片段的分辨率缩放并补边。
 - 音频：片段原声（`audio.clipAudio`），可选旁白 `audio.voiceover`、配乐 `audio.music`（循环、`musicVolume`）。
   `duck: true` 时配乐以旁白为键做 `sidechaincompress`，最后 `amix` + `alimiter`。
+- 配乐也可以交给 Lyria 作曲：`audio.score`（与 `audio.music` 二选一）。
+  ```yaml
+  output:
+    hold: 2.8              # 最后一帧多停 2.8 秒，音乐继续（0–10）
+  audio:
+    score:
+      model: lyria-3.5     # 默认值
+      style: "epic guofeng orchestra: dizi, pipa, guzheng, war drums, gong"
+      cues:                # 某个镜头起，音乐做什么；gf 用实测时间轴换成时间戳
+        s01: "rising dizi swell over a taiko roll"
+        s04: "drums stop dead, one plucked erhu note"
+        s12: "huge gong hit, bright chord ringing out"
+      take: 0              # 提示词不变时想换一版，就改这个数
+  ```
+  `gf film run --through cut --yes` 在剪辑前按 `cut/timeline.json` 写出带时间戳的提示词，调用 Lyria 3.5（Gemini API），把结果裁成成片长度（画面加停留）并淡出结尾，存为 `audio/score-<hash>.wav`；原曲 `*.lyria.mp3` 和提示词 `*.prompt.txt` 也留在旁边，方便手工再剪。内容哈希由模型、提示词和 `take` 决定：时间轴差一帧不会重新作曲，差一秒才会。
+  - **计费**：Lyria 由 Gemini API key 所属的 Google Cloud 账号计费（约 0.08 美元一首，没有免费额度），不扣 Flow 积分；需要 `--yes`，账本里记一行 `lyria-3.5`（积分估价 0）。
+  - **Key**：`GEMINI_API_KEY` 环境变量，否则读配置里的 `geminiApiKeyFile`，否则读 `~/.config/gemini/api-key`。文件必须是 0600，gf 不会打印、记录或写出 key。
+  - Lyria 只是大致遵循时间戳；需要精确卡点时，用原曲手工剪好，改用 `audio.music`。
 - 字幕：来自 `captions.file`（SRT），否则由各镜头的 `caption` 按镜头位置生成。ffmpeg 带 libass（`subtitles`
   滤镜）且 `captions.burn: true` 时烧进画面，否则作为 `mov_text` 字幕轨（并给出提示）。Homebrew 默认的 ffmpeg 不带
   libass。

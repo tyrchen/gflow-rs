@@ -96,6 +96,7 @@ You write the fields; do not paste the whole stack into `action`. Write `action`
 - Nothing in frame carries text: no signs, posters, labels, book spines, shirt prints. If a shot needs a readable sign, do not shoot it with this tool; add it as a caption.
 - Light is a **state**, not a journey. "Lamp light falls on his hands" is safe; "the first sunlight strikes the top and travels slowly down its face" plus a rising camera made a background object grow to several times its size. For anything that must not change, say "holds exactly the same size, shape and position for the whole shot" and lock the camera.
 - Keep the whole assembled prompt about 1,100-1,400 characters. Longer prompts have returned 400. `gf film plan` prints the assembled prompts; read them. Trim `look` and `action` first, not `geometry` or `wardrobe`.
+- For music, prefer `audio.score` (Lyria 3.5 via the user's Gemini API key, about $0.08 a track, never Flow credits): one `style` line plus `cues` per shot where the music should turn; gf times them on the measured cut and caches the take. Use `output.hold` for an end card. Lyria follows timestamps loosely, so for exact hits hand-edit the kept original into `audio.music`. Ask before the first paid score.
 - Veo-family clips and omni clips always carry generated sound; there is no silent mode and omitting sound from the prompt does not give silence. If a bed of invented room tone is unwanted, set `audio.clipAudio: false`.
 - One key light, one named location, one beat per shot beats a rich description.
 

@@ -32,6 +32,7 @@ use crate::{
     config::Config,
     download,
     ledger::{Ledger, LedgerEntry, LedgerEvent},
+    lyria::{Lyria, MusicModel},
     media::image_dimensions,
     paths::Layout,
     profile::{Profile, create_private_dir, write_private},
@@ -455,6 +456,39 @@ impl Flow {
         {
             warn!(path = %path.display(), "kept a redacted copy of the unexpected reply");
         }
+    }
+
+    /// Compose an instrumental track with Lyria on the Gemini API; the MP3 bytes. Billed to the
+    /// Gemini API key's Google Cloud account (no Flow credits), and recorded in the ledger with an
+    /// estimate of 0 credits so every paid call stays visible.
+    ///
+    /// # Errors
+    ///
+    /// See [`Lyria::compose`]; key errors from [`Lyria::from_config`].
+    pub async fn compose_music(&mut self, model: MusicModel, prompt: &str) -> Result<Vec<u8>> {
+        let lyria = Lyria::from_config(&self.config).await?;
+        let request = random_request_id()?;
+        let entry = |event| {
+            let mut line = LedgerEntry::new(
+                event,
+                &request,
+                self.profile.name.as_str(),
+                "gemini-api",
+                model.as_str(),
+                0,
+            );
+            line.note = Some("Lyria on the Gemini API: billed to the API key's account".into());
+            line
+        };
+        self.ledger.append(&entry(LedgerEvent::Pending)).await?;
+        let outcome = lyria.compose(model, prompt).await;
+        let event = match &outcome {
+            Ok(_) => LedgerEvent::Done,
+            Err(GfError::Network(_)) => LedgerEvent::Indeterminate,
+            Err(_) => LedgerEvent::Refused,
+        };
+        self.note(entry(event)).await;
+        outcome
     }
 
     /// Send a token-bearing write with the billing-safety rules: mint just in time, send once,

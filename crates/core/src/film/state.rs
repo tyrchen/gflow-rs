@@ -51,6 +51,21 @@ pub struct FilmState {
     /// The last cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut: Option<Cut>,
+    /// The composed score.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score: Option<ScoreTake>,
+}
+
+/// A score composed for the cut.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreTake {
+    /// The input hash (model, prompt, take) it was composed from.
+    pub hash: String,
+    /// The fitted track, relative to the work directory.
+    pub path: PathBuf,
+    /// Lyria's original track, relative to the work directory.
+    pub original: PathBuf,
 }
 
 /// A plate in the project.

@@ -23,4 +23,5 @@ pub mod review;
 pub mod run;
 #[cfg(test)]
 mod scenarios;
+pub mod score;
 pub mod state;

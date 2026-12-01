@@ -18,6 +18,7 @@ use tokio::fs;
 
 use crate::{
     GfError, Result,
+    lyria::MusicModel,
     video::{Resolution, VideoModel, VideoSpec},
 };
 
@@ -42,6 +43,10 @@ pub const MAX_FIELD_BYTES: usize = 2048;
 const MAX_TITLE_BYTES: usize = 200;
 /// Longest caption, in bytes.
 const MAX_CAPTION_BYTES: usize = 200;
+/// Longest music style or cue, in bytes (Lyria prompts stay short).
+const MAX_CUE_BYTES: usize = 400;
+/// Longest hold of the last frame, in seconds.
+const MAX_HOLD_SECS: f64 = 10.0;
 
 /// The manifest as written (camelCase keys, unknown keys rejected).
 #[derive(Debug, Clone, Deserialize)]
@@ -77,6 +82,8 @@ struct OutputFile {
     aspect: VideoAspect,
     #[serde(default)]
     upscale: bool,
+    #[serde(default)]
+    hold: f64,
 }
 
 impl Default for OutputFile {
@@ -84,6 +91,7 @@ impl Default for OutputFile {
         Self {
             aspect: VideoAspect::Landscape,
             upscale: false,
+            hold: 0.0,
         }
     }
 }
@@ -205,6 +213,8 @@ struct AudioFile {
     music_volume: f32,
     #[serde(default = "yes")]
     duck: bool,
+    #[serde(default)]
+    score: Option<ScoreFile>,
 }
 
 impl Default for AudioFile {
@@ -215,8 +225,21 @@ impl Default for AudioFile {
             music: None,
             music_volume: default_music_volume(),
             duck: true,
+            score: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ScoreFile {
+    #[serde(default)]
+    model: MusicModel,
+    style: String,
+    #[serde(default)]
+    cues: BTreeMap<String, String>,
+    #[serde(default)]
+    take: u32,
 }
 
 const fn default_music_volume() -> f32 {
@@ -392,6 +415,21 @@ pub struct Audio {
     pub music_volume: f32,
     /// Duck the music under the voiceover.
     pub duck: bool,
+    /// Music composed for the cut (instead of a `music` file).
+    pub score: Option<Score>,
+}
+
+/// Music composed for the cut by Lyria, timed to the measured shot timeline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Score {
+    /// The model.
+    pub model: MusicModel,
+    /// The whole track's character (instruments, mood, tempo).
+    pub style: String,
+    /// What the music does from a shot on, in shot order.
+    pub cues: Vec<(Id, String)>,
+    /// Bump to compose a new take of an unchanged prompt.
+    pub take: u32,
 }
 
 /// Captions.
@@ -419,6 +457,8 @@ pub struct Film {
     pub aspect: VideoAspect,
     /// Export every clip at 1080p before the cut.
     pub upscale: bool,
+    /// Seconds the last frame is held after the last shot (the music plays on).
+    pub hold: f64,
     /// The look.
     pub style: Style,
     /// Characters.
@@ -533,18 +573,20 @@ impl Film {
                 }
             })
             .collect::<Result<Vec<_>>>()?;
+        let audio = audio(&file.audio, &root, &shots)?;
         Ok(Self {
             manifest,
             title,
             project: file.project,
             aspect,
             upscale: file.output.upscale,
+            hold: hold(file.output.hold)?,
             style,
             cast,
             sets,
             props,
             shots,
-            audio: audio(&file.audio, &root)?,
+            audio,
             captions: Captions {
                 burn: file.captions.burn,
                 file: file
@@ -743,9 +785,61 @@ fn props(items: Vec<PlateFile>, ids: &mut Ids, root: &Path) -> Result<Vec<Prop>>
         .collect()
 }
 
-fn audio(file: &AudioFile, root: &Path) -> Result<Audio> {
+fn hold(seconds: f64) -> Result<f64> {
+    if (0.0..=MAX_HOLD_SECS).contains(&seconds) {
+        Ok(seconds)
+    } else {
+        Err(GfError::Usage(format!(
+            "output.hold must be in 0..={MAX_HOLD_SECS} seconds"
+        )))
+    }
+}
+
+fn score(file: &ScoreFile, shots: &[Shot]) -> Result<Score> {
+    let bounded = |text: &str, what: &str| -> Result<String> {
+        let text = text.trim();
+        if text.is_empty() || text.len() > MAX_CUE_BYTES || text.chars().any(char::is_control) {
+            return Err(GfError::Usage(format!(
+                "{what}: 1-{MAX_CUE_BYTES} bytes of text on one line"
+            )));
+        }
+        Ok(text.to_owned())
+    };
+    let style = bounded(&file.style, "audio.score.style")?;
+    let mut cues = Vec::with_capacity(file.cues.len());
+    for shot in shots {
+        if let Some(cue) = file.cues.get(shot.id.as_str()) {
+            cues.push((
+                shot.id.clone(),
+                bounded(cue, &format!("audio.score.cues.{}", shot.id))?,
+            ));
+        }
+    }
+    if let Some(unknown) = file
+        .cues
+        .keys()
+        .find(|k| !shots.iter().any(|s| s.id.as_str() == k.as_str()))
+    {
+        return Err(GfError::Usage(format!(
+            "audio.score.cues: no shot named {unknown}"
+        )));
+    }
+    Ok(Score {
+        model: file.model,
+        style,
+        cues,
+        take: file.take,
+    })
+}
+
+fn audio(file: &AudioFile, root: &Path, shots: &[Shot]) -> Result<Audio> {
     if !(0.0..=1.0).contains(&file.music_volume) {
         return Err(GfError::Usage("audio.musicVolume must be in 0..=1".into()));
+    }
+    if file.music.is_some() && file.score.is_some() {
+        return Err(GfError::Usage(
+            "audio: set either music (a file) or score (composed by Lyria), not both".into(),
+        ));
     }
     Ok(Audio {
         clip_audio: file.clip_audio,
@@ -761,6 +855,7 @@ fn audio(file: &AudioFile, root: &Path) -> Result<Audio> {
             .transpose()?,
         music_volume: file.music_volume,
         duck: file.duck,
+        score: file.score.as_ref().map(|s| score(s, shots)).transpose()?,
     })
 }
 
@@ -1027,6 +1122,35 @@ shots:
         assert!(film(&SAMPLE.replace("duration: 6", "duration: 20")).is_err());
         assert!(film(&SAMPLE.replace("id: s02", "id: s01")).is_err());
         assert!(film(&SAMPLE.replace("schema: 1", "schema: 2")).is_err());
+    }
+
+    #[test]
+    fn test_should_take_a_score_timed_by_shot() {
+        let scored = format!(
+            "{SAMPLE}audio:\n  score:\n    style: \"guofeng, pipa and drums\"\n    cues:\n      \
+             s02: \"drums stop\"\n      s01: \"drum roll\"\n    take: 2\n"
+        );
+        let f = film(&scored).expect("scored film");
+        let score = f.audio.score.expect("score");
+        assert_eq!(
+            score
+                .cues
+                .iter()
+                .map(|(s, _)| s.as_str())
+                .collect::<Vec<_>>(),
+            ["s01", "s02"],
+            "cues follow the shot order"
+        );
+        assert_eq!(score.take, 2);
+        assert!(film(&scored.replace("s02: \"drums stop\"", "s99: \"drums stop\"")).is_err());
+        let both = scored.replace("audio:\n", "audio:\n  music: bed.mp3\n");
+        assert!(film(&both).is_err(), "music and score are exclusive");
+        let held = scored.replace(
+            r#"output: { aspect: "16:9" }"#,
+            r#"output: { aspect: "16:9", hold: 2.5 }"#,
+        );
+        assert!((film(&held).expect("held").hold - 2.5).abs() < f64::EPSILON);
+        assert!(film(&held.replace("hold: 2.5", "hold: 30")).is_err());
     }
 
     #[test]

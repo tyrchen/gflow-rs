@@ -46,6 +46,9 @@ pub struct Config {
     /// Seconds to wait after an unusual-activity refusal before the one retry from a fresh
     /// browser (a back-to-back retry was refused too; one 36 s later passed).
     pub refusal_retry_secs: u64,
+    /// The file holding the Gemini API key for Lyria music (default:
+    /// `~/.config/gemini/api-key`; `GEMINI_API_KEY` overrides it).
+    pub gemini_api_key_file: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -63,6 +66,7 @@ impl Default for Config {
             proxy: None,
             mint_warmup_secs: 4,
             refusal_retry_secs: 30,
+            gemini_api_key_file: None,
         }
     }
 }

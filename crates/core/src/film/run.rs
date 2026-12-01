@@ -456,6 +456,7 @@ impl<'a> Director<'a> {
             return Ok(());
         }
         let kit = MediaKit::locate(flow.config()).await?;
+        self.compose_score(flow, &kit, opts.yes, note).await?;
         report.cut = Some(self.cut(&kit, false, note).await?);
         report.stopped = "done".into();
         Ok(())

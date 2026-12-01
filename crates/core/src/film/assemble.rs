@@ -10,6 +10,7 @@ use super::{
     graph::{Status, digest},
     manifest::Film,
     run::{CutReport, Director, Note},
+    score::{ScoreJob, missing_score},
     state::{Clip, ClipStage, Cut},
 };
 use crate::{
@@ -44,7 +45,7 @@ impl Director<'_> {
         let cut_dir = self.dir.join("cut");
         create_private_dir(&cut_dir).await?;
         let (captions_text, captions) = captions(film, kit, &cut_dir, &clips, note).await?;
-        let plan = CutPlan {
+        let mut plan = CutPlan {
             clips,
             width: size.0,
             height: size.1,
@@ -54,7 +55,14 @@ impl Director<'_> {
             music_volume: film.audio.music_volume,
             duck: film.audio.duck,
             captions,
+            hold: film.hold,
+            music_loop: true,
         };
+        if let Some(score) = &film.audio.score {
+            let job = ScoreJob::new(score, &plan.clips, film.hold);
+            plan.music = Some(self.composed(&job).await.ok_or_else(missing_score)?);
+            plan.music_loop = false;
+        }
         let timeline = plan.timeline();
         if let Ok(body) = serde_json::to_vec_pretty(&timeline) {
             write_private(&cut_dir.join(TIMELINE_FILE), &body).await?;
@@ -120,7 +128,10 @@ impl Director<'_> {
 
     /// Every shot's finished clip (its 1080p export when there is one), the largest frame size
     /// among them, and the shots whose clip was made from older inputs.
-    async fn cut_clips(&self, kit: &MediaKit) -> Result<(Vec<CutClip>, (u32, u32), Vec<String>)> {
+    pub(super) async fn cut_clips(
+        &self,
+        kit: &MediaKit,
+    ) -> Result<(Vec<CutClip>, (u32, u32), Vec<String>)> {
         let film = self.film();
         let mut clips = Vec::with_capacity(film.shots.len());
         let mut stale = Vec::new();
@@ -175,7 +186,7 @@ async fn voiceover_overrun(kit: &MediaKit, plan: &CutPlan) -> Result<Vec<String>
     };
     let probe = kit.probe(voiceover).await?;
     let spoken = probe.audio.map_or(probe.duration, |a| a.duration);
-    let film = plan.duration();
+    let film = plan.total();
     Ok(if spoken > film + VOICEOVER_SLACK {
         vec![format!(
             "the voiceover runs {spoken:.2} s but the cut is {film:.2} s: its last {:.2} s are \

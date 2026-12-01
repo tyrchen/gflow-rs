@@ -161,7 +161,7 @@ Branch on the exit code:
 - **Configuration:** `$XDG_CONFIG_HOME/gf/config.yaml`, else `~/.config/gf/config.yaml`.
   - Keys: `outputDir`, `chromePath`, `ffmpegPath`, `ffprobePath`, `proxy`, `maxCredits`,
     `videoTimeoutSecs`, `httpTimeoutSecs`, `pollIntervalSecs`, `navigationTimeoutSecs`,
-    `mintWarmupSecs`, `refusalRetrySecs`.
+    `mintWarmupSecs`, `refusalRetrySecs`, `geminiApiKeyFile`.
   - Each key can be overridden by a `GF_CONFIG_*` variable (`GF_CONFIG_MAX_CREDITS=100`).
   - `proxy` (`http://127.0.0.1:7890`) is used by both Chrome and the HTTP client. Unset, both
     connect directly, and Chrome ignores the system proxy.

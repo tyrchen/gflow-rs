@@ -61,19 +61,30 @@ pub struct CutPlan {
     pub voiceover: Option<PathBuf>,
     /// The music bed (absolute).
     pub music: Option<PathBuf>,
+    /// Loop the music to fill the cut (a bed file); a composed score is never looped, so a take
+    /// a few frames short ends in silence instead of restarting.
+    pub music_loop: bool,
     /// The music level.
     pub music_volume: f32,
     /// Duck the music under the voiceover.
     pub duck: bool,
     /// How captions are added (from `CAPTIONS_FILE` in the working directory).
     pub captions: CaptionMode,
+    /// Seconds the last frame is held after the last clip; the sound plays on.
+    pub hold: f64,
 }
 
 impl CutPlan {
-    /// The cut's length.
+    /// The clips' length.
     #[must_use]
     pub fn duration(&self) -> f64 {
         self.clips.iter().map(|c| c.duration).sum()
+    }
+
+    /// The cut's length: the clips, then the held last frame.
+    #[must_use]
+    pub fn total(&self) -> f64 {
+        self.duration() + self.hold
     }
 
     /// Where each shot sits on the cut. Clip lengths are measured, not nominal: Flow's 1080p
@@ -81,19 +92,7 @@ impl CutPlan {
     /// out on nominal lengths drifts by a frame per shot.
     #[must_use]
     pub fn timeline(&self) -> Vec<ShotSpan> {
-        let mut start = 0.0;
-        self.clips
-            .iter()
-            .map(|c| {
-                let span = ShotSpan {
-                    shot: c.shot.clone(),
-                    start: millis(start),
-                    duration: millis(c.duration),
-                };
-                start += c.duration;
-                span
-            })
-            .collect()
+        timeline(&self.clips)
     }
 
     /// The ffmpeg arguments writing the cut to `out` (run in the directory holding
@@ -113,12 +112,10 @@ impl CutPlan {
             next - 1
         });
         let music = self.music.as_ref().map(|path| {
-            args.extend([
-                "-stream_loop".into(),
-                "-1".into(),
-                "-i".into(),
-                path.clone().into(),
-            ]);
+            if self.music_loop {
+                args.extend(["-stream_loop".into(), "-1".into()]);
+            }
+            args.extend(["-i".into(), path.clone().into()]);
             next += 1;
             next - 1
         });
@@ -160,7 +157,7 @@ impl CutPlan {
                 "-ar",
                 "48000",
                 "-t",
-                &format!("{:.3}", self.duration()),
+                &format!("{:.3}", self.total()),
                 "-movflags",
                 "+faststart",
             ]
@@ -201,12 +198,22 @@ impl CutPlan {
             "{concat}concat=n={}:v=1:a=1[vcat][acat];",
             self.clips.len()
         );
-        if self.captions == CaptionMode::Burn {
-            let _ = write!(g, "[vcat]subtitles={CAPTIONS_FILE}[vout];");
+        if self.hold > 0.0 {
+            let _ = write!(
+                g,
+                "[vcat]tpad=stop_mode=clone:stop_duration={hold:.3}[vheld];\
+                 [acat]apad=pad_dur={hold:.3}[aheld];",
+                hold = self.hold
+            );
         } else {
-            g.push_str("[vcat]null[vout];");
+            g.push_str("[vcat]null[vheld];[acat]anull[aheld];");
         }
-        let mut mix = vec!["[acat]".to_owned()];
+        if self.captions == CaptionMode::Burn {
+            let _ = write!(g, "[vheld]subtitles={CAPTIONS_FILE}[vout];");
+        } else {
+            g.push_str("[vheld]null[vout];");
+        }
+        let mut mix = vec!["[aheld]".to_owned()];
         let ducking = self.duck && voiceover.is_some() && music.is_some();
         if let Some(vo) = voiceover {
             if ducking {
@@ -229,7 +236,7 @@ impl CutPlan {
             mix.push("[music]".into());
         }
         if mix.len() == 1 {
-            g.push_str("[acat]alimiter=limit=0.95[aout]");
+            g.push_str("[aheld]alimiter=limit=0.95[aout]");
         } else {
             let _ = write!(
                 g,
@@ -281,6 +288,24 @@ fn timestamp(seconds: f64) -> String {
     )
 }
 
+/// Where each clip sits on a cut made of `clips`, in order.
+#[must_use]
+pub fn timeline(clips: &[CutClip]) -> Vec<ShotSpan> {
+    let mut start = 0.0;
+    clips
+        .iter()
+        .map(|c| {
+            let span = ShotSpan {
+                shot: c.shot.clone(),
+                start: millis(start),
+                duration: millis(c.duration),
+            };
+            start += c.duration;
+            span
+        })
+        .collect()
+}
+
 /// One shot's place on the cut, in seconds.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -323,9 +348,11 @@ mod tests {
             clip_audio: true,
             voiceover: Some("/w/vo.wav".into()),
             music: Some("/w/bed.mp3".into()),
+            music_loop: true,
             music_volume: 0.3,
             duck: true,
             captions: CaptionMode::Track,
+            hold: 0.0,
         }
     }
 
@@ -376,11 +403,11 @@ mod tests {
         let args = strings(&p.ffmpeg_args(Path::new("o.mp4")));
         let graph = args.iter().find(|a| a.contains("concat=")).expect("graph");
         assert!(
-            graph.contains("[vcat]subtitles=captions.srt[vout]"),
+            graph.contains("[vheld]subtitles=captions.srt[vout]"),
             "{graph}"
         );
         assert!(
-            graph.ends_with("[acat]alimiter=limit=0.95[aout]"),
+            graph.ends_with("[aheld]alimiter=limit=0.95[aout]"),
             "{graph}"
         );
         assert!(!args.iter().any(|a| a == "mov_text"));
@@ -422,5 +449,20 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn test_should_hold_the_last_frame_with_the_sound_playing_on() {
+        let mut plan = plan();
+        plan.hold = 2.5;
+        let args = strings(&plan.ffmpeg_args(Path::new("/w/out.mp4")));
+        let graph = args.iter().find(|a| a.contains("concat=")).expect("graph");
+        assert!(
+            graph.contains("tpad=stop_mode=clone:stop_duration=2.500"),
+            "{graph}"
+        );
+        assert!(graph.contains("apad=pad_dur=2.500"), "{graph}");
+        let t = args.iter().position(|a| a == "-t").expect("-t");
+        assert_eq!(args.get(t + 1).map(String::as_str), Some("12.500"));
     }
 }

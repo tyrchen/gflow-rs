@@ -1,11 +1,12 @@
 # 《开机大吉》: Nezha directs, Wukong stars, gf saves the shoot. An animated commercial for gf.
-# Narration and character lines are made with itts, the score with Lyria 3.5; both laid out on
-# cut/timeline.json and not committed.
+# Narration and character lines are made with itts and laid out on cut/timeline.json (vo.wav is
+# not committed); gf composes the score with Lyria 3.5 (Gemini API key) from audio.score.
 schema: 1
 title: "Kaiji Daji"
 output:
   aspect: "16:9"
   upscale: true
+  hold: 2.8                  # hold the last frame under the end card; the score plays on
 defaults:
   model: omni-1.2
   resolution: 720p
@@ -119,8 +120,20 @@ shots:
 audio:
   clipAudio: false           # the clips' generated sound has its own music; use ours
   voiceover: vo.wav          # itts: narrator, Nezha and Wukong (pitch-shifted), placed per shot
-  music: music.wav           # Lyria 3.5 (Gemini API) guofeng score, edited to the shot timeline
   musicVolume: 0.5
   duck: true
+  score:                     # composed by Lyria 3.5 to the measured shot timeline
+    style: "epic and playful Chinese guofeng orchestra for an animated commercial: dizi flute, pipa, guzheng, erhu, suona accents, taiko and war drums, cymbals, gong, low strings, about 140 bpm, polished modern mix"
+    cues:
+      s01: "rising dizi swell over a fast taiko roll"
+      s02: "main theme bursts in: rapid pipa tremolo, driving war drums, bright guzheng glissandos"
+      s04: "comic break: the drums stop dead, one plucked erhu note and a cheeky woodblock"
+      s05: "chaos: frantic percussion and a whoosh, tense erhu runs"
+      s06: "falling guzheng cascades over pounding drums, then a sudden cutoff"
+      s07: "magic reveal: shimmering bells and guzheng arpeggios, the theme rebuilds"
+      s09: "playful pizzicato strings and woodblock for a shrug"
+      s10: "triumphant full ensemble with suona and big drums"
+      s11: "warm resolve: a gentle smiling dizi melody over soft guzheng"
+      s12: "one huge gong and drum hit, then a bright chord ringing out to silence"
 captions:
   burn: false

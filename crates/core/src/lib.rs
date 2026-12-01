@@ -23,6 +23,7 @@ pub mod error;
 pub mod film;
 pub mod flow;
 pub mod ledger;
+pub mod lyria;
 pub mod media;
 pub mod mediakit;
 pub mod paths;

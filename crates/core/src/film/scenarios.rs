@@ -25,6 +25,7 @@ use crate::{
     GfError, Result,
     config::Config,
     flow::{Settlement, VideoJob},
+    lyria::MusicModel,
     video::VideoSpec,
 };
 
@@ -180,6 +181,9 @@ impl FilmBackend for Fake {
         _aspect: VideoAspect,
     ) -> Result<VideoJob> {
         unexpected("upscale_1080p")
+    }
+    async fn compose_music(&mut self, _model: MusicModel, _prompt: &str) -> Result<Vec<u8>> {
+        unexpected("compose_music")
     }
 }
 

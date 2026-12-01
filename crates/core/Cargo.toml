@@ -17,6 +17,7 @@ flow-wire.workspace = true
 form_urlencoded.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
+base64.workspace = true
 reqwest.workspace = true
 maud.workspace = true
 secrecy.workspace = true
