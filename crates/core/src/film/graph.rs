@@ -87,6 +87,12 @@ pub enum Status {
 }
 
 impl Status {
+    /// Whether the node is made from its current inputs (a lint warning about it is moot).
+    #[must_use]
+    pub const fn is_made(self) -> bool {
+        matches!(self, Self::Ready | Self::Unpicked | Self::Picked)
+    }
+
     /// The status as `film status` prints it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {

@@ -6,7 +6,7 @@ use tokio::fs;
 use tracing::warn;
 
 use super::{
-    cut::{CAPTIONS_FILE, CaptionMode, CutClip, CutPlan, srt},
+    cut::{CAPTIONS_FILE, CaptionMode, CutClip, CutPlan, TIMELINE_FILE, srt},
     graph::{Status, digest},
     manifest::Film,
     run::{CutReport, Director, Note},
@@ -18,6 +18,9 @@ use crate::{
     profile::{create_private_dir, write_private},
     qa::qa,
 };
+
+/// How far the voiceover may run past the cut (a trailing breath) before it is reported.
+const VOICEOVER_SLACK: f64 = 0.05;
 
 /// Largest captions file read.
 const MAX_CAPTIONS_BYTES: u64 = 1024 * 1024;
@@ -52,6 +55,14 @@ impl Director<'_> {
             duck: film.audio.duck,
             captions,
         };
+        let timeline = plan.timeline();
+        if let Ok(body) = serde_json::to_vec_pretty(&timeline) {
+            write_private(&cut_dir.join(TIMELINE_FILE), &body).await?;
+        }
+        let warnings = voiceover_overrun(kit, &plan).await?;
+        for warning in &warnings {
+            note(&format!("warning: {warning}"));
+        }
         let out = cut_dir.join(format!("{}.mp4", film.slug()));
         let mut hash_input: Vec<String> = plan
             .ffmpeg_args(&out)
@@ -101,6 +112,8 @@ impl Director<'_> {
             path: out,
             captions,
             stale,
+            timeline,
+            warnings,
             qa: report,
         })
     }
@@ -136,6 +149,7 @@ impl Director<'_> {
                 size = (video.width, video.height);
             }
             clips.push(CutClip {
+                shot: shot.id.to_string(),
                 path: clip_path,
                 duration: video.duration,
                 has_audio: probe.audio.is_some(),
@@ -152,6 +166,26 @@ impl Director<'_> {
             )))
         }
     }
+}
+
+/// A warning when the voiceover runs past the cut, whose end would silently drop its last words.
+async fn voiceover_overrun(kit: &MediaKit, plan: &CutPlan) -> Result<Vec<String>> {
+    let Some(voiceover) = &plan.voiceover else {
+        return Ok(Vec::new());
+    };
+    let probe = kit.probe(voiceover).await?;
+    let spoken = probe.audio.map_or(probe.duration, |a| a.duration);
+    let film = plan.duration();
+    Ok(if spoken > film + VOICEOVER_SLACK {
+        vec![format!(
+            "the voiceover runs {spoken:.2} s but the cut is {film:.2} s: its last {:.2} s are \
+             dropped. Lay the narration out on cut/{TIMELINE_FILE} (measured shot starts) or end \
+             it earlier",
+            spoken - film
+        )]
+    } else {
+        Vec::new()
+    })
 }
 
 /// A file's size and modification time: enough to notice a replaced clip or music file.

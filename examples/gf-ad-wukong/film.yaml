@@ -1,0 +1,126 @@
+# 《开机大吉》: Nezha directs, Wukong stars, gf saves the shoot. An animated commercial for gf.
+# Narration and character lines are made with itts, the score with Lyria 3.5; both laid out on
+# cut/timeline.json and not committed.
+schema: 1
+title: "Kaiji Daji"
+output:
+  aspect: "16:9"
+  upscale: true
+defaults:
+  model: omni-1.2
+  resolution: 720p
+  duration: 6
+  candidates: 3
+style:
+  look: "hand-painted Chinese gongbi animation, fine ink outlines, mineral pigments of azurite, malachite and cinnabar, gold leaf accents, xuan paper texture, soft luminous cloud light"
+  palette: "azurite blue, malachite green, cinnabar red, warm gold on ivory"
+  avoid: "text, letters, calligraphy, characters, logo, watermark, letterbox bars, border, vignette, photorealism"
+  frameLock: true
+cast:
+  - id: nezha
+    sheet: "a fierce, spirited male deity with sharp upturned eyes, thick dark brows, a bold confident grin, sun-bronzed skin and two tight hair buns bound with flame-red cords, a few loose strands framing the face"
+    wardrobe: "fitted crimson and black battle tunic with a gold lotus-petal collar and bracers, a long red silk sash coiling around him like living fire, a heavy golden ring slung across one shoulder, wheels of fire at his feet, a spear with a flaming tip, no print"
+  - id: wukong
+    sheet: "a male monkey deity with golden fur, bright golden eyes and a lean, lively face"
+    wardrobe: "golden crown with two long pheasant plumes, crimson and gold armor over an apricot-yellow robe, no print"
+sets:
+  - id: gate
+    anchor: "a production set built on a sea of clouds before a towering vermilion heavenly gate with golden roofs, rows of red paper lanterns on tall poles, a wooden camera crane wrapped in silk, no signs"
+    geometry: "the vermilion gate stands in the center background, lanterns line both sides, the cloud sea fills the foreground, warm morning light from screen-right"
+    angles:
+      ground: "closer view standing on the cloud floor of the set, the gate's red pillars and lanterns softly blurred behind"
+      low: "dramatic low angle from the cloud floor looking up at the gate roofs and swinging lanterns against a bright sky"
+  - id: dusk
+    anchor: "the top of a vast sea of clouds at dusk, two soft round cloud seats side by side, a floating rectangle of glowing light hovering in front of them with its bright face turned away from the viewer"
+    geometry: "the cloud seats are in the foreground center facing away from the glowing panel, the sunset glows behind the viewer, the panel floats screen-left"
+props:
+  - id: scroll
+    sheet: "an ancient silk handscroll with green jade rollers, its blank golden silk surface glowing softly, standing upright on a cloud for scale"
+  - id: abacus
+    sheet: "a dark wooden abacus with round cinnabar-red beads, resting on a cloud for scale"
+  - id: seal
+    sheet: "a square cinnabar-red jade seal with a smooth blank face and a carved lion on top, resting on golden silk for scale"
+shots:
+  - id: s01
+    set: gate
+    action: "the lanterns sway as a gust sweeps the set, gold dust swirls in the air, the cloud sea churns below the gate"
+    camera: "fast swooping crane down through the lanterns toward the gate"
+    duration: 3
+  - id: s02
+    set: gate/low
+    cast: [nezha]
+    action: "Nezha blasts up into frame on his wheels of fire, spins his flaming spear overhead and points it forward, his red sash lashing like flame"
+    camera: "fast low-angle orbit around him"
+    duration: 4
+  - id: s03
+    set: gate/ground
+    cast: [wukong]
+    action: "Wukong whirls in a burst of golden wind; his head flashes into an eagle's head, then a pale scholar's face, then back to his monkey face"
+    camera: "fast circling move around him"
+    duration: 4
+  - id: s04
+    set: gate/ground
+    cast: [nezha]
+    action: "close on Nezha landing hard on the cloud, he slaps his palm to his forehead in exasperation, sparks scatter from his wheels"
+    camera: "quick push-in"
+    duration: 3
+  - id: s05
+    set: gate
+    cast: [wukong]
+    action: "Wukong leaps onto a golden cloud and rockets off screen-right; the shockwave snuffs the red lanterns one after another"
+    camera: "whip pan following him to the right"
+    duration: 3
+  - id: s06
+    set: gate
+    cast: [nezha]
+    props: [abacus]
+    action: "in the darkened set Nezha's abacus bursts, red beads spray through the air and he lunges to snatch them, his sash whipping around him"
+    camera: "handheld, shaking with the impact"
+    duration: 4
+  - id: s07
+    set: gate/ground
+    cast: [wukong]
+    props: [scroll]
+    action: "Wukong slams back down in a ring of bursting cloud, plucks one golden hair, blows on it, and a glowing handscroll bursts open in a blaze of gold light"
+    camera: "fast push-in on the burst of light"
+    duration: 4
+  - id: s08
+    set: gate/ground
+    cast: [wukong]
+    props: [scroll]
+    action: "close on the glowing handscroll in Wukong's hands; painted portraits of the same monkey face light up along it one after another, all identical"
+    camera: "fast sideways glide along the scroll"
+    duration: 4
+  - id: s09
+    set: gate/ground
+    cast: [wukong]
+    action: "Wukong spins hard to transform, golden wind roars around him, but he stays exactly the same monkey face; he stops, blinks and shrugs"
+    camera: "fast circling move that settles in front of him"
+    duration: 4
+  - id: s10
+    set: gate
+    cast: [nezha]
+    props: [scroll]
+    action: "a golden gust slams through the set; Nezha slaps the scroll flat on the cloud, three golden koi leap out of the cloud sea in arcs and dive into the scroll"
+    camera: "quick crane down onto the scroll"
+    duration: 4
+  - id: s11
+    set: dusk
+    cast: [nezha, wukong]
+    action: "Nezha and Wukong sit side by side on the cloud seats watching the glowing panel, its shifting light plays on their faces; Wukong bites a pink peach and grins, Nezha leans back with his arms crossed and smiles"
+    camera: "slow push-in"
+    duration: 5
+  - id: s12
+    set: gate/ground
+    props: [scroll, seal]
+    action: "the cinnabar seal slams down beside the rolled handscroll, a ring of gold light and cloud bursts outward from the impact"
+    camera: "fast push-in, a jolt on the impact"
+    duration: 4
+audio:
+  clipAudio: false           # the clips' generated sound has its own music; use ours
+  voiceover: vo.wav          # itts: narrator, Nezha and Wukong (pitch-shifted), placed per shot
+  music: music.wav           # Lyria 3.5 (Gemini API) guofeng score, edited to the shot timeline
+  musicVolume: 0.5
+  duck: true
+captions:
+  burn: false

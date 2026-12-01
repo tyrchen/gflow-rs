@@ -16,10 +16,14 @@ pub const CUT_FPS: u32 = 24;
 /// The captions file name inside the cut directory (relative, so the filter graph needs no
 /// path escaping).
 pub const CAPTIONS_FILE: &str = "captions.srt";
+/// The shot timeline written next to the cut (JSON: shot, start, duration).
+pub const TIMELINE_FILE: &str = "timeline.json";
 
 /// One clip of the cut.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CutClip {
+    /// The shot it belongs to.
+    pub shot: String,
     /// The file (absolute).
     pub path: PathBuf,
     /// Its video duration, in seconds.
@@ -70,6 +74,26 @@ impl CutPlan {
     #[must_use]
     pub fn duration(&self) -> f64 {
         self.clips.iter().map(|c| c.duration).sum()
+    }
+
+    /// Where each shot sits on the cut. Clip lengths are measured, not nominal: Flow's 1080p
+    /// exports run one frame short of the clip (143 frames for a 6 s clip), so a narration laid
+    /// out on nominal lengths drifts by a frame per shot.
+    #[must_use]
+    pub fn timeline(&self) -> Vec<ShotSpan> {
+        let mut start = 0.0;
+        self.clips
+            .iter()
+            .map(|c| {
+                let span = ShotSpan {
+                    shot: c.shot.clone(),
+                    start: millis(start),
+                    duration: millis(c.duration),
+                };
+                start += c.duration;
+                span
+            })
+            .collect()
     }
 
     /// The ffmpeg arguments writing the cut to `out` (run in the directory holding
@@ -257,12 +281,30 @@ fn timestamp(seconds: f64) -> String {
     )
 }
 
+/// One shot's place on the cut, in seconds.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShotSpan {
+    /// The shot.
+    pub shot: String,
+    /// Where it starts.
+    pub start: f64,
+    /// How long it runs.
+    pub duration: f64,
+}
+
+/// `seconds` rounded to the millisecond.
+fn millis(seconds: f64) -> f64 {
+    (seconds * 1000.0).round() / 1000.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn clip(n: u8, d: f64, audio: bool, caption: Option<&str>) -> CutClip {
         CutClip {
+            shot: format!("s{n:02}"),
             path: PathBuf::from(format!("/w/c{n}.mp4")),
             duration: d,
             has_audio: audio,
@@ -358,5 +400,27 @@ mod tests {
         );
         assert!(srt(&[clip(1, 1.0, true, None)]).is_none());
         assert_eq!(timestamp(3_725.25), "01:02:05,250");
+    }
+
+    #[test]
+    fn test_should_place_shots_on_measured_lengths() {
+        let mut plan = plan();
+        plan.clips[0].duration = 5.958_333;
+        let timeline = plan.timeline();
+        assert_eq!(
+            timeline,
+            [
+                ShotSpan {
+                    shot: "s01".into(),
+                    start: 0.0,
+                    duration: 5.958
+                },
+                ShotSpan {
+                    shot: "s02".into(),
+                    start: 5.958,
+                    duration: 6.0
+                },
+            ]
+        );
     }
 }

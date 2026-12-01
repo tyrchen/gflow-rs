@@ -1,7 +1,7 @@
 //! `gf film`, `gf qa`.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fmt::Write as _,
     path::{Path, PathBuf},
     time::Duration,
@@ -259,10 +259,18 @@ async fn run_film(ctx: &Context<'_>, args: FilmRunArgs) -> Result<(), Exit> {
         out.fail_with(&error, "findings", &findings, || findings_table(&findings));
         return Err(Exit::Reported(error));
     }
-    for warning in &findings {
+    let mut director = Director::open(&film).await?;
+    // A warning about a node already made from its current inputs has been answered by the
+    // node itself (a two-face keyframe that went through); repeating it every run is noise.
+    let made: HashSet<String> = director
+        .status()
+        .into_iter()
+        .filter(|s| s.status.is_made())
+        .map(|s| s.node)
+        .collect();
+    for warning in findings.iter().filter(|f| !made.contains(&f.at)) {
         out.note(&format!("warning: {}: {}", warning.at, warning.message));
     }
-    let mut director = Director::open(&film).await?;
     let opts = RunOptions {
         through: args.through,
         yes: args.yes,

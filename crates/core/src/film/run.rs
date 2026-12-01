@@ -34,7 +34,7 @@ use super::{
         FILM_IMAGE_MODEL, Node, clip_prompt, keyframe_prompt, plate_nodes, plate_prompt,
         shot_references,
     },
-    cut::CaptionMode,
+    cut::{CaptionMode, ShotSpan},
     graph::{Graph, NodeStatus, Status, image_aspect},
     manifest::Film,
     state::{Candidate, ClipStage, FilmLock, FilmState, Keyframes, Plate},
@@ -146,6 +146,10 @@ pub struct CutReport {
     pub captions: CaptionMode,
     /// Shots cut from clips made from older inputs.
     pub stale: Vec<String>,
+    /// Where each shot sits on the cut (also in `cut/timeline.json`).
+    pub timeline: Vec<ShotSpan>,
+    /// Problems worth fixing before publishing (a voiceover running past the cut).
+    pub warnings: Vec<String>,
     /// Its QA.
     pub qa: QaReport,
 }

@@ -235,11 +235,12 @@ pub fn summarize(records: &[WriteRecord], now: u64) -> WriteSummary {
     }
 }
 
-/// A warning when the recent pattern makes a refusal likely: a refusal in the last hour, or a
-/// day's volume at [`DAILY_WRITE_WARNING`].
+/// A warning when the recent pattern makes a refusal likely: a refusal in the last hour that no
+/// accepted request has followed yet, or a day's volume at [`DAILY_WRITE_WARNING`]. Once a
+/// request passes after a refusal, the account has recovered and the warning stops.
 #[must_use]
 pub fn pressure(s: &WriteSummary) -> Option<String> {
-    if s.refused_last_hour > 0 {
+    if s.refused_last_hour > 0 && s.refusal_streak > 0 {
         Some(format!(
             "Flow refused {} request(s) as unusual activity in the last hour; another refusal is \
              likely until the account has rested 30-60 minutes (`gf dev writes`)",
@@ -312,6 +313,14 @@ mod tests {
         assert_eq!(pressure(&quiet), None);
         let refused = summarize(&[record(now - 10, WriteOutcome::Refused, true, 1)], now);
         assert!(pressure(&refused).is_some_and(|m| m.contains("last hour")));
+        let recovered = summarize(
+            &[
+                record(now - 20, WriteOutcome::Refused, true, 1),
+                record(now - 10, WriteOutcome::Accepted, true, 1),
+            ],
+            now,
+        );
+        assert_eq!(pressure(&recovered), None);
         let heavy: Vec<_> = (0..DAILY_WRITE_WARNING as u64)
             .map(|i| record(now - 80_000 + i, WriteOutcome::Accepted, false, 1))
             .collect();
