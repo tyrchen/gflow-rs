@@ -18,6 +18,9 @@ use tokio::fs;
 
 use crate::{GfError, Result, ledger::append_json_line};
 
+/// Token-bearing writes in a day above which unusual-activity refusals become likely.
+pub const DAILY_WRITE_WARNING: usize = 90;
+
 /// How a token was minted.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +29,9 @@ pub struct MintTrace {
     pub fresh_page: bool,
     /// Milliseconds spent opening and loading the page (0 when reused).
     pub page_ms: u64,
+    /// Milliseconds the fresh page dwelt before minting (0 when reused or disabled).
+    #[serde(default)]
+    pub warmup_ms: u64,
     /// Milliseconds from a loaded page to the token.
     pub mint_ms: u64,
     /// How many times the page script was asked before it returned a token.
@@ -229,6 +235,27 @@ pub fn summarize(records: &[WriteRecord], now: u64) -> WriteSummary {
     }
 }
 
+/// A warning when the recent pattern makes a refusal likely: a refusal in the last hour, or a
+/// day's volume at [`DAILY_WRITE_WARNING`].
+#[must_use]
+pub fn pressure(s: &WriteSummary) -> Option<String> {
+    if s.refused_last_hour > 0 {
+        Some(format!(
+            "Flow refused {} request(s) as unusual activity in the last hour; another refusal is \
+             likely until the account has rested 30-60 minutes (`gf dev writes`)",
+            s.refused_last_hour
+        ))
+    } else if s.attempts >= DAILY_WRITE_WARNING {
+        Some(format!(
+            "{} token-bearing requests in the last 24 h; above about {DAILY_WRITE_WARNING} a day \
+             Flow starts refusing as unusual activity, so spread the rest over another day",
+            s.attempts
+        ))
+    } else {
+        None
+    }
+}
+
 fn median(mut values: Vec<u64>) -> Option<u64> {
     values.sort_unstable();
     values.get(values.len() / 2).copied()
@@ -276,6 +303,26 @@ mod tests {
         assert_eq!(s.mint_ms_accepted, Some(400));
         assert_eq!(s.mint_ms_refused, Some(60));
         assert_eq!(s.refused_on_reused_page, 1);
+    }
+
+    #[test]
+    fn test_should_warn_on_a_recent_refusal_or_a_heavy_day() {
+        let now = 100_000;
+        let quiet = summarize(&[record(now - 10, WriteOutcome::Accepted, true, 1)], now);
+        assert_eq!(pressure(&quiet), None);
+        let refused = summarize(&[record(now - 10, WriteOutcome::Refused, true, 1)], now);
+        assert!(pressure(&refused).is_some_and(|m| m.contains("last hour")));
+        let heavy: Vec<_> = (0..DAILY_WRITE_WARNING as u64)
+            .map(|i| record(now - 80_000 + i, WriteOutcome::Accepted, false, 1))
+            .collect();
+        assert!(pressure(&summarize(&heavy, now)).is_some_and(|m| m.contains("24 h")));
+    }
+
+    #[test]
+    fn test_should_read_records_written_before_warmup_was_logged() {
+        let old = r#"{"at":1,"profile":"p","rpcid":"r","action":"a","attempt":0,"outcome":"accepted","visibility":"headless","chrome":1,"proxy":false,"mint":{"freshPage":true,"pageMs":1,"mintMs":1,"polls":1,"pageMints":0,"browserAgeS":1}}"#;
+        let record: WriteRecord = serde_json::from_str(old).expect("old record");
+        assert_eq!(record.mint.map(|m| m.warmup_ms), Some(0));
     }
 
     #[test]

@@ -126,15 +126,24 @@ fn render_writes(hours: u16, s: &WriteSummary, shown: &[WriteRecord], now: u64) 
     }
     let _ = writeln!(
         text,
-        "\n{:<9} {:<7} {:<17} {:<3} {:<13} {:>7} {:>7} {:<5} {:>6}",
-        "ago", "rpc", "action", "try", "outcome", "page ms", "mint ms", "page", "idle s"
+        "\n{:<9} {:<7} {:<17} {:<3} {:<13} {:>7} {:>7} {:>7} {:<5} {:>6}",
+        "ago", "rpc", "action", "try", "outcome", "page ms", "warm ms", "mint ms", "page", "idle s"
     );
     for r in shown {
-        let (page_ms, mint_ms, page, idle) = r.mint.map_or_else(
-            || ("-".to_owned(), "-".to_owned(), "-", "-".to_owned()),
+        let (page_ms, warm_ms, mint_ms, page, idle) = r.mint.map_or_else(
+            || {
+                (
+                    "-".to_owned(),
+                    "-".to_owned(),
+                    "-".to_owned(),
+                    "-",
+                    "-".to_owned(),
+                )
+            },
             |m| {
                 (
                     m.page_ms.to_string(),
+                    m.warmup_ms.to_string(),
                     m.mint_ms.to_string(),
                     if m.fresh_page { "new" } else { "reuse" },
                     m.idle_s.map_or_else(|| "-".to_owned(), |s| s.to_string()),
@@ -143,7 +152,8 @@ fn render_writes(hours: u16, s: &WriteSummary, shown: &[WriteRecord], now: u64) 
         );
         let _ = writeln!(
             text,
-            "{:<9} {:<7} {:<17} {:<3} {:<13} {page_ms:>7} {mint_ms:>7} {page:<5} {idle:>6}",
+            "{:<9} {:<7} {:<17} {:<3} {:<13} {page_ms:>7} {warm_ms:>7} {mint_ms:>7} {page:<5} \
+             {idle:>6}",
             ago_text(now.saturating_sub(r.at)),
             r.rpcid,
             r.action,

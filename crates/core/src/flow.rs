@@ -20,7 +20,10 @@ use flow_wire::{
     },
 };
 use serde::{Deserialize, Serialize};
-use tokio::{fs, time::Instant};
+use tokio::{
+    fs,
+    time::{Instant, sleep},
+};
 use tracing::{info, warn};
 
 use crate::{
@@ -36,7 +39,7 @@ use crate::{
     submit::{Decision, decide},
     video::{Quote, VideoSpec},
     wire::{ReadFailure, WireClient},
-    writes::{MintTrace, WriteLog, WriteOutcome, WriteRecord, summarize},
+    writes::{MintTrace, WriteLog, WriteOutcome, WriteRecord, WriteSummary, pressure, summarize},
 };
 
 /// How long to back off when Flow refuses a status read as unusual activity.
@@ -63,6 +66,7 @@ pub struct Flow {
     stats: FlowStats,
     ledger: Ledger,
     writes: WriteLog,
+    pressure_checked: bool,
     catalog: Option<Vec<ModelFamily>>,
 }
 
@@ -153,6 +157,7 @@ impl Flow {
             stats: FlowStats::default(),
             ledger,
             writes,
+            pressure_checked: false,
             catalog: None,
         })
     }
@@ -197,6 +202,7 @@ impl Flow {
                 navigation_timeout: self.config.navigation_timeout(),
                 profile: self.profile.name.to_string(),
                 proxy: self.config.proxy.clone(),
+                warmup: self.config.mint_warmup(),
             };
             self.browser = Some(BrowserHandle::launch(options).await?);
         }
@@ -459,12 +465,21 @@ impl Flow {
         action: RecaptchaAction,
         build: impl Fn(&RecaptchaToken) -> Result<RpcCall>,
     ) -> Result<Envelope> {
+        if !self.pressure_checked {
+            self.pressure_checked = true;
+            if let Some(warning) = pressure(&self.last_day_of_writes().await) {
+                warn!("{warning}");
+            }
+        }
         for attempt in 0..2u8 {
             if attempt > 0 {
+                let pause = self.config.refusal_retry();
                 warn!(
                     "Flow refused the request as unusual activity (not billed); retrying once \
-                     from a fresh browser"
+                     from a fresh browser in {} s",
+                    pause.as_secs()
                 );
+                sleep(pause).await;
                 self.restart_browser().await?;
             }
             let (session, tokens) = self.live_session().await?;
@@ -533,13 +548,22 @@ impl Flow {
         }
     }
 
+    /// The write log's last 24 hours (empty when it cannot be read: diagnostics never fail a
+    /// write).
+    async fn last_day_of_writes(&self) -> WriteSummary {
+        let now = WriteRecord::now();
+        match self.writes.since(now.saturating_sub(DAY_SECS)).await {
+            Ok(records) => summarize(&records, now),
+            Err(e) => {
+                warn!(error = %e, "could not read the write log");
+                WriteSummary::default()
+            }
+        }
+    }
+
     /// Log the last day's pattern next to a final refusal, so the evidence is on screen.
     async fn warn_refusal_pattern(&self) {
-        let now = WriteRecord::now();
-        let Ok(records) = self.writes.since(now.saturating_sub(DAY_SECS)).await else {
-            return;
-        };
-        let s = summarize(&records, now);
+        let s = self.last_day_of_writes().await;
         warn!(
             attempts_24h = s.attempts,
             accepted_24h = s.accepted,

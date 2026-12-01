@@ -21,6 +21,7 @@ async fn test_should_launch_headless_chrome_and_read_an_empty_session() {
         navigation_timeout: Duration::from_secs(30),
         profile: "probe".into(),
         proxy: None,
+        warmup: Duration::ZERO,
     };
     let browser = BrowserHandle::launch(options).await.expect("launch");
     let session = browser.session().await;

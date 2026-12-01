@@ -40,6 +40,12 @@ pub struct Config {
     /// the token and the request leave by the same route. Unset: both connect directly (Chrome
     /// ignores the system proxy).
     pub proxy: Option<String>,
+    /// Seconds a freshly opened Flow page dwells before it mints its first token. A token minted
+    /// a second after Chrome started was refused while later ones passed (PM-21).
+    pub mint_warmup_secs: u64,
+    /// Seconds to wait after an unusual-activity refusal before the one retry from a fresh
+    /// browser (a back-to-back retry was refused too; one 36 s later passed).
+    pub refusal_retry_secs: u64,
 }
 
 impl Default for Config {
@@ -55,6 +61,8 @@ impl Default for Config {
             max_credits: 50,
             video_timeout_secs: 900,
             proxy: None,
+            mint_warmup_secs: 4,
+            refusal_retry_secs: 30,
         }
     }
 }
@@ -105,6 +113,8 @@ impl Config {
         )?;
         in_range(self.max_credits, 0, 100_000, "maxCredits")?;
         in_range(self.video_timeout_secs, 30, 7200, "videoTimeoutSecs")?;
+        in_range(self.mint_warmup_secs, 0, 30, "mintWarmupSecs")?;
+        in_range(self.refusal_retry_secs, 0, 600, "refusalRetrySecs")?;
         if let Some(proxy) = &self.proxy {
             validate_proxy(proxy)?;
         }
@@ -127,6 +137,18 @@ impl Config {
     #[must_use]
     pub const fn video_timeout(&self) -> Duration {
         Duration::from_secs(self.video_timeout_secs)
+    }
+
+    /// [`Self::mint_warmup_secs`] as a duration.
+    #[must_use]
+    pub const fn mint_warmup(&self) -> Duration {
+        Duration::from_secs(self.mint_warmup_secs)
+    }
+
+    /// [`Self::refusal_retry_secs`] as a duration.
+    #[must_use]
+    pub const fn refusal_retry(&self) -> Duration {
+        Duration::from_secs(self.refusal_retry_secs)
     }
 
     /// [`Self::navigation_timeout_secs`] as a duration.

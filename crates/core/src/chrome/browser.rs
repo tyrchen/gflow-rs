@@ -54,6 +54,8 @@ pub struct BrowserOptions {
     pub profile: String,
     /// The proxy Chrome must use (none: direct).
     pub proxy: Option<String>,
+    /// How long a freshly opened page dwells before its first mint.
+    pub warmup: Duration,
 }
 
 /// A minted token and how it was minted.
@@ -276,6 +278,14 @@ impl Actor {
             }
         };
         let page_ms = if fresh_page { millis(opening) } else { 0 };
+        let warmup_ms = if fresh_page && !self.options.warmup.is_zero() {
+            // A token minted the moment the page loads scores low; let reCAPTCHA observe first.
+            let dwelling = Instant::now();
+            sleep(self.options.warmup).await;
+            millis(dwelling)
+        } else {
+            0
+        };
         let page_mints = self.page.as_ref().map_or(0, |p| p.mints);
         let minting = Instant::now();
         let deadline = minting + MINT_BUDGET;
@@ -295,6 +305,7 @@ impl Actor {
                     let trace = MintTrace {
                         fresh_page,
                         page_ms,
+                        warmup_ms,
                         mint_ms: millis(minting),
                         polls,
                         idle_s: idle.map(|d| d.as_secs()),

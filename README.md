@@ -111,6 +111,15 @@ Read it like this:
 - Refusals only on a reused page (`page` column `reuse`) or after a long `idle s`: the page
   went stale; gf already re-opens it after 10 idle minutes and after any refusal.
 
+What gf already does about it:
+
+- a freshly opened Flow page dwells `mintWarmupSecs` (4) before its first token: a token minted
+  one second after Chrome started was refused while later ones passed;
+- the one retry after a refusal waits `refusalRetrySecs` (30) and uses a fresh browser: a
+  back-to-back retry was refused too, one 36 s later passed;
+- the first generation of a command warns when Flow refused something in the last hour, or when the
+  last 24 h already hold about 90 token-bearing requests.
+
 Never retry a refusal in a loop: each refused attempt lowers the account's score further.
 
 ## Scripting
@@ -151,7 +160,8 @@ Branch on the exit code:
   - `incidents/`, redacted copies of unexpected replies.
 - **Configuration:** `$XDG_CONFIG_HOME/gf/config.yaml`, else `~/.config/gf/config.yaml`.
   - Keys: `outputDir`, `chromePath`, `ffmpegPath`, `ffprobePath`, `proxy`, `maxCredits`,
-    `videoTimeoutSecs`, `httpTimeoutSecs`, `pollIntervalSecs`, `navigationTimeoutSecs`.
+    `videoTimeoutSecs`, `httpTimeoutSecs`, `pollIntervalSecs`, `navigationTimeoutSecs`,
+    `mintWarmupSecs`, `refusalRetrySecs`.
   - Each key can be overridden by a `GF_CONFIG_*` variable (`GF_CONFIG_MAX_CREDITS=100`).
   - `proxy` (`http://127.0.0.1:7890`) is used by both Chrome and the HTTP client. Unset, both
     connect directly, and Chrome ignores the system proxy.
