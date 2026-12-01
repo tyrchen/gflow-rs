@@ -105,7 +105,7 @@ pub fn classify_reply(rpcid: &str, status: Option<u16>, body: &str) -> SubmitOut
     }
     if envelope.payload(rpcid).is_none() {
         return indeterminate(
-            "unparseable reply or missing rpc frame",
+            "unparsable reply or missing rpc frame",
             Some(200),
             &[],
             None,

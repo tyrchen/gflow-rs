@@ -1,4 +1,8 @@
 [default.extend-words]
+# ffmpeg filter-graph pad label (audio out), not a misspelling
+aout = "aout"
+# ffmpeg filter name (audio passthrough)
+anull = "anull"
 
 [files]
 extend-exclude = ["CHANGELOG.md", "vendors/"]
