@@ -402,7 +402,7 @@ checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
 
 [[package]]
 name = "flow-wire"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "form_urlencoded",
@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "gf"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "flow-wire",
@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "gf-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "config",
