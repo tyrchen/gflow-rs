@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 ---
+## [](https://github.com/tyrchen/gflow-rs/compare/v0.2.0..v) - 2026-12-01
+
+### Miscellaneous Chores
+
+- publish to crates.io as gflow-wire, gflow-core and gflow-rs - ([cf64ccd](https://github.com/tyrchen/gflow-rs/commit/cf64ccd3bb40b2f41a3fc0ac363820c8bb6bd096)) - Tyr Chen
+
+---
 ## [0.2.0](https://github.com/tyrchen/gflow-rs/compare/v0.1.0..v0.2.0) - 2026-12-01
 
 ### Documentation
