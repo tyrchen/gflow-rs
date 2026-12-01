@@ -2,13 +2,13 @@
 
 use std::{fmt::Write as _, path::PathBuf, time::Instant};
 
-use flow_wire::rpc::{self, ImageAspect, ImageModel, ImageRequest};
-use gf_core::{
+use gflow_core::{
     GfError, Result,
     chrome::{Visibility, capture, find_chrome},
     flow::random_seed,
     writes::{WriteLog, WriteOutcome, WriteRecord, WriteSummary, summarize},
 };
+use gflow_wire::rpc::{self, ImageAspect, ImageModel, ImageRequest};
 use serde::Serialize;
 use serde_json::json;
 
@@ -54,7 +54,7 @@ async fn read(
     ctx: &Context<'_>,
     what: RawRead,
     out: Option<PathBuf>,
-    project: Option<flow_wire::ProjectId>,
+    project: Option<gflow_wire::ProjectId>,
 ) -> Result<()> {
     let printer = ctx.out;
     let raw = with_flow(ctx.flow().await?, async |flow| {
@@ -197,7 +197,7 @@ async fn mint_probe(
     ctx: &Context<'_>,
     runs: u8,
     headed: bool,
-    project: Option<flow_wire::ProjectId>,
+    project: Option<gflow_wire::ProjectId>,
 ) -> Result<()> {
     let visibility = if headed {
         Visibility::Headed

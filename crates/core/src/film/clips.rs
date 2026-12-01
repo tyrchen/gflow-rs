@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use flow_wire::{CropBox, ProjectId, WorkflowId, rpc::VideoStart};
+use gflow_wire::{CropBox, ProjectId, WorkflowId, rpc::VideoStart};
 use tokio::fs;
 
 use super::{

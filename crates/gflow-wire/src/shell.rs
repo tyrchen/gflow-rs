@@ -41,9 +41,9 @@ impl ShellTokens {
     ///
     /// ```
     /// let html = r#"<script>WIZ_global_data = {"SNlM0e":"AKx:1","FdrFJe":"-123","cfb2h":"boq_labs_20261110.00_p0"};</script>"#;
-    /// let tokens = flow_wire::ShellTokens::from_html(html)?;
+    /// let tokens = gflow_wire::ShellTokens::from_html(html)?;
     /// assert_eq!(tokens.bl.as_deref(), Some("boq_labs_20261110.00_p0"));
-    /// # Ok::<(), flow_wire::WireError>(())
+    /// # Ok::<(), gflow_wire::WireError>(())
     /// ```
     pub fn from_html(html: &str) -> Result<Self, WireError> {
         let at = wiz_value(html, "SNlM0e")

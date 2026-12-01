@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gf_core::{
+use gflow_core::{
     GfError, Result,
     chrome::{find_chrome, launch_for_login},
     flow::Flow,
@@ -43,7 +43,7 @@ async fn login(ctx: &Context<'_>, wait: Duration) -> Result<()> {
     let mut child = launch_for_login(
         &chrome,
         &profile.chrome_dir(),
-        &format!("{}/", flow_wire::ORIGIN),
+        &format!("{}/", gflow_wire::ORIGIN),
         ctx.config.proxy.as_deref(),
     )?;
     ctx.out.note(&format!(

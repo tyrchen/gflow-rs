@@ -60,10 +60,10 @@ impl RpcCall {
     /// `_reqid`, `rt`).
     ///
     /// ```
-    /// use flow_wire::{RpcCall, ShellTokens};
+    /// use gflow_wire::{RpcCall, ShellTokens};
     /// let tokens = ShellTokens { at: "a".into(), fsid: Some("-1".into()), bl: Some("boq_x".into()) };
     /// let url = RpcCall::from_root("nzlxg", serde_json::json!([])).url(&tokens, 1234);
-    /// assert!(url.starts_with(flow_wire::BATCHEXECUTE_URL));
+    /// assert!(url.starts_with(gflow_wire::BATCHEXECUTE_URL));
     /// assert!(url.contains("rpcids=nzlxg") && url.contains("source-path=%2F") && url.contains("_reqid=1234"));
     /// ```
     #[must_use]
@@ -88,7 +88,7 @@ impl RpcCall {
     /// The form-encoded body: `f.req=[[["<rpcid>","<payload json>",null,"generic"]]]&at=<at>`.
     ///
     /// ```
-    /// let call = flow_wire::RpcCall::from_root("nzlxg", serde_json::json!([]));
+    /// let call = gflow_wire::RpcCall::from_root("nzlxg", serde_json::json!([]));
     /// assert_eq!(call.body("t"), "f.req=%5B%5B%5B%22nzlxg%22%2C%22%5B%5D%22%2Cnull%2C%22generic%22%5D%5D%5D&at=t");
     /// ```
     #[must_use]

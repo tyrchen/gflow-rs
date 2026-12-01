@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use flow_wire::{
+use gflow_wire::{
     MediaId, ProjectId, WorkflowId,
     rpc::{
         Credits, ImageRecord, ImageRequest, ModelFamily, ProjectSummary, VideoAspect, VideoStart,

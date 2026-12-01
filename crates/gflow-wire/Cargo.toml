@@ -1,5 +1,5 @@
 [package]
-name = "flow-wire"
+name = "gflow-wire"
 description = "Pure codec for Google Flow's batchexecute protocol: request frames, reply envelopes, generation records and RPC payloads."
 categories = ["encoding", "web-programming"]
 keywords = ["google-flow", "batchexecute", "veo"]
@@ -7,7 +7,7 @@ version.workspace = true
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
-documentation.workspace = true
+documentation = "https://docs.rs/gflow-wire"
 repository.workspace = true
 rust-version.workspace = true
 

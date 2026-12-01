@@ -100,7 +100,7 @@ gf dev capture --out gf-capture.jsonl
 | `veo_3_1_{t2v,i2v}_lite`（8 s） | 档位 1/2：10；档位 3：5 |
 | `veo_3_1_upsampler_1080p` | 0 |
 
-记录的目录在 `crates/flow-wire/fixtures/htrjv-2026-12-01.json`。
+记录的目录在 `crates/gflow-wire/fixtures/htrjv-2026-12-01.json`。
 
 ### M1/M2 实测（2026-12-01，共花费 19 积分：25050 → 25031）
 

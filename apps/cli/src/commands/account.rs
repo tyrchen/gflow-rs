@@ -1,6 +1,6 @@
 //! `gf credits`, `gf models`.
 
-use gf_core::{Result, ledger::Ledger};
+use gflow_core::{Result, ledger::Ledger};
 use serde_json::json;
 
 use super::{Context, with_flow};

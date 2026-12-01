@@ -7,7 +7,7 @@
 
 use std::{collections::HashMap, path::Path};
 
-use flow_wire::{Envelope, redact_tokens};
+use gflow_wire::{Envelope, redact_tokens};
 use serde_json::{Value, json};
 use tokio::{fs::File, io::AsyncWriteExt, sync::broadcast::error::RecvError};
 use tracing::{info, warn};
@@ -46,7 +46,7 @@ pub async fn run(
     let page = cdp
         .call(
             "Target.createTarget",
-            json!({ "url": format!("{}/", flow_wire::ORIGIN) }),
+            json!({ "url": format!("{}/", gflow_wire::ORIGIN) }),
             None,
         )
         .await?;
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn test_should_decode_f_req_calls() {
-        let body = flow_wire::RpcCall::from_root("jHPbke", json!(["projects/*", [null, ["t"]]]))
+        let body = gflow_wire::RpcCall::from_root("jHPbke", json!(["projects/*", [null, ["t"]]]))
             .body("secret-at");
         let calls = decode_f_req(&body);
         assert_eq!(

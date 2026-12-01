@@ -11,7 +11,7 @@ minimal DevTools client. No Python, Node or Playwright.
 ## Install
 
 ```bash
-make install          # cargo install --path apps/cli --locked
+cargo install gflow-rs  # installs the gf binary (from a checkout: make install)
 gf auth login         # a Chrome window opens: sign in, wait for Flow to load, then quit that Chrome
 gf credits            # balance and pricing tier
 ```

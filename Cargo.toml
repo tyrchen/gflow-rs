@@ -3,12 +3,11 @@ members = ["crates/*", "apps/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 authors = ["Tyr Chen <tyr.chen@gmail.com>"]
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
-documentation = "https://docs.rs/gf-core"
 repository = "https://github.com/tyrchen/gflow-rs"
 
 [workspace.lints.rust]
@@ -46,11 +45,12 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 
 # workspace crates
-flow-wire = { path = "crates/flow-wire" }
-gf-core = { path = "crates/core" }
+gflow-wire = { path = "crates/gflow-wire", version = "0.2.1" }
+gflow-core = { path = "crates/core", version = "0.2.1" }
 
 [workspace.metadata.release]
-# One version and one tag (v0.1.0) for the whole workspace; nothing is published to crates.io.
+# One version and one tag (v0.2.1) for the whole workspace; crates.io gets gflow-wire, gflow-core
+# and gflow-rs (the gf binary), in dependency order.
 shared-version = true
 tag-name = "v{{version}}"
-publish = false
+dependent-version = "upgrade"

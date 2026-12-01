@@ -1,6 +1,6 @@
 //! `gf project`.
 
-use gf_core::{GfError, Result};
+use gflow_core::{GfError, Result};
 use serde_json::json;
 
 use super::{Context, with_flow};

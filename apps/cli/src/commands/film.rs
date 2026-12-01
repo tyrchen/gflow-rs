@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use gf_core::{
+use gflow_core::{
     GfError, Result,
     chrome::Visibility,
     film::{

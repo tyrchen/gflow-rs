@@ -9,7 +9,7 @@ mod output;
 use std::{process::ExitCode, time::Duration};
 
 use clap::Parser;
-use gf_core::GfError;
+use gflow_core::GfError;
 use tracing_subscriber::EnvFilter;
 
 use crate::{cli::Cli, commands::Exit, output::Output};
@@ -21,8 +21,8 @@ fn main() -> ExitCode {
     };
     let filter = match cli.verbose {
         0 => "warn",
-        1 => "info,gf_core=info",
-        _ => "debug,gf_core=debug,hyper=info,rustls=info",
+        1 => "info,gflow_core=info",
+        _ => "debug,gflow_core=debug,hyper=info,rustls=info",
     };
     tracing_subscriber::fmt()
         .with_env_filter(

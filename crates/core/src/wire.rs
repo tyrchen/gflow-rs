@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use flow_wire::{Envelope, ORIGIN, RpcCall, ShellTokens, WireError};
+use gflow_wire::{Envelope, ORIGIN, RpcCall, ShellTokens, WireError};
 use reqwest::{Client, StatusCode, header};
 use tracing::debug;
 

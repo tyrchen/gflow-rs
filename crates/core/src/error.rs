@@ -2,7 +2,7 @@
 
 use std::{io, path::PathBuf, time::Duration};
 
-use flow_wire::WireError;
+use gflow_wire::WireError;
 use serde::Serialize;
 use thiserror::Error;
 

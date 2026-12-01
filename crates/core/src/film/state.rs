@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use flow_wire::{MediaId, ProjectId};
+use gflow_wire::{MediaId, ProjectId};
 use serde::{Deserialize, Serialize};
 use tokio::fs;
 

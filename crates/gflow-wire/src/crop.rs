@@ -33,7 +33,7 @@ impl CropBox {
 /// The centred crop of a `width` × `height` frame to the video aspect.
 ///
 /// ```
-/// use flow_wire::{centred_crop, rpc::VideoAspect};
+/// use gflow_wire::{centred_crop, rpc::VideoAspect};
 /// let wire = centred_crop(1200, 630, VideoAspect::Landscape).to_wire();
 /// assert_eq!(wire, serde_json::json!([null, 0.033333, 1, 0.966667]));
 /// ```

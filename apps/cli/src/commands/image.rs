@@ -2,14 +2,14 @@
 
 use std::path::{Path, PathBuf};
 
-use flow_wire::{
-    MediaId, ProjectId,
-    rpc::{ImageReference, ImageRequest},
-};
-use gf_core::{
+use gflow_core::{
     GfError, Result,
     chrome::Visibility,
     flow::{Flow, random_seed},
+};
+use gflow_wire::{
+    MediaId, ProjectId,
+    rpc::{ImageReference, ImageRequest},
 };
 use serde::Serialize;
 use serde_json::json;

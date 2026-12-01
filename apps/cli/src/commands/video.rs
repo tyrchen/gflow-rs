@@ -5,11 +5,11 @@ use std::{
     time::Duration,
 };
 
-use flow_wire::{
+use gflow_core::{GfError, Result, chrome::Visibility, flow::Flow, video::VideoSpec};
+use gflow_wire::{
     CropBox, MediaId, ProjectId,
     rpc::{PollState, VideoAspect, VideoStart},
 };
-use gf_core::{GfError, Result, chrome::Visibility, flow::Flow, video::VideoSpec};
 use serde_json::json;
 
 use super::{Context, resolve_project, with_flow};

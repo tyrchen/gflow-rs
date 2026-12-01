@@ -10,7 +10,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use flow_wire::{
+use gflow_wire::{
     Envelope, MediaId, ProjectId, RpcCall, ShellTokens, UNUSUAL_ACTIVITY_REASON, WireError,
     WorkflowId, centred_crop, redact_tokens,
     rpc::{

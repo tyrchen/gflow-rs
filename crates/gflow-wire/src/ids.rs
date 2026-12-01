@@ -16,8 +16,8 @@ pub struct IdError {
 /// Whether `s` is a hyphenated UUID (`8-4-4-4-12` hex digits), the form Flow uses for ids.
 ///
 /// ```
-/// assert!(flow_wire::is_uuid("11111111-1111-4111-8111-111111111111"));
-/// assert!(!flow_wire::is_uuid("11111111111141118111111111111111"));
+/// assert!(gflow_wire::is_uuid("11111111-1111-4111-8111-111111111111"));
+/// assert!(!gflow_wire::is_uuid("11111111111141118111111111111111"));
 /// ```
 #[must_use]
 pub fn is_uuid(s: &str) -> bool {

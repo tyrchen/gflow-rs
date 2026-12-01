@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use flow_wire::rpc::UploadMime;
+use gflow_wire::rpc::UploadMime;
 use reqwest::{Client, Url};
 use tokio::{fs, io::AsyncWriteExt};
 

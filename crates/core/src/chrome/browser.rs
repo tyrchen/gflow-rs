@@ -12,7 +12,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use flow_wire::{
+use gflow_wire::{
     ORIGIN, ProjectId,
     rpc::{RecaptchaAction, RecaptchaToken},
 };

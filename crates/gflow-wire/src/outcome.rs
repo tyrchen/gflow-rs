@@ -56,7 +56,7 @@ pub enum SubmitOutcome {
 /// after it was sent.
 ///
 /// ```
-/// use flow_wire::{classify_reply, SubmitOutcome};
+/// use gflow_wire::{classify_reply, SubmitOutcome};
 /// let refused = r#")]}'
 /// [["wrb.fr","ogiZ0b",null,null,null,[7,null,[["type.googleapis.com/google.rpc.ErrorInfo",["PUBLIC_ERROR_UNUSUAL_ACTIVITY"]]]],"generic"]]"#;
 /// assert_eq!(classify_reply("ogiZ0b", Some(200), refused), SubmitOutcome::RefusedNotBilled);

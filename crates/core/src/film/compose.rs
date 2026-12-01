@@ -7,7 +7,7 @@
 
 use std::{fmt, str::FromStr};
 
-use flow_wire::rpc::{ImageModel, MEASURED_NANO2_REFERENCES, VideoAspect};
+use gflow_wire::rpc::{ImageModel, MEASURED_NANO2_REFERENCES, VideoAspect};
 use serde::Serialize;
 
 use super::manifest::{Film, Id, PlateSource, SetRef, Shot};

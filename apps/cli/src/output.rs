@@ -2,7 +2,7 @@
 
 use std::io::Write;
 
-use gf_core::GfError;
+use gflow_core::GfError;
 use serde::Serialize;
 use serde_json::json;
 
@@ -83,7 +83,7 @@ impl Output {
         } else {
             let mut stderr = std::io::stderr().lock();
             let _ = writeln!(stderr, "error: {error}");
-            if error.charged() == gf_core::Charged::Maybe {
+            if error.charged() == gflow_core::Charged::Maybe {
                 let _ = writeln!(
                     stderr,
                     "note: Flow may have accepted (and billed) this request; it was not resent."

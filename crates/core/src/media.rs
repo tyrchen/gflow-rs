@@ -6,7 +6,7 @@
 /// let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
 /// png.extend_from_slice(&1376u32.to_be_bytes());
 /// png.extend_from_slice(&768u32.to_be_bytes());
-/// assert_eq!(gf_core::media::image_dimensions(&png), Some((1376, 768)));
+/// assert_eq!(gflow_core::media::image_dimensions(&png), Some((1376, 768)));
 /// ```
 #[must_use]
 pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {

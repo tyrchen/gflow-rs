@@ -11,7 +11,7 @@ const MIN_TOKEN_RUN: usize = 120;
 ///
 /// ```
 /// let token = "a".repeat(200);
-/// assert_eq!(flow_wire::redact_tokens(&format!("[\"{token}\",1]")), "[\"<redacted:200>\",1]");
+/// assert_eq!(gflow_wire::redact_tokens(&format!("[\"{token}\",1]")), "[\"<redacted:200>\",1]");
 /// ```
 #[must_use]
 pub fn redact_tokens(text: &str) -> String {

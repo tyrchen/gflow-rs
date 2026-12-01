@@ -10,7 +10,7 @@ use std::{
     fmt::{self, Write as _},
 };
 
-use flow_wire::rpc::{ImageAspect, VideoAspect};
+use gflow_wire::rpc::{ImageAspect, VideoAspect};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::fs;

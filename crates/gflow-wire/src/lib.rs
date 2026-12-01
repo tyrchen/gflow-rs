@@ -17,13 +17,13 @@
 //! [`WireError::Drift`] instead of guessing.
 //!
 //! ```
-//! use flow_wire::{Envelope, rpc};
+//! use gflow_wire::{Envelope, rpc};
 //!
 //! let body = ")]}'\n\n[[\"wrb.fr\",\"nzlxg\",\"[50,3,8,1,null,50,[1764000000]]\",null,null,null,\"generic\"]]\n";
 //! let envelope = Envelope::parse(body);
 //! let credits = rpc::Credits::from_envelope(&envelope)?;
 //! assert_eq!(credits.balance, 50);
-//! # Ok::<(), flow_wire::WireError>(())
+//! # Ok::<(), gflow_wire::WireError>(())
 //! ```
 
 #![forbid(unsafe_code)]

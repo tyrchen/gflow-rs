@@ -20,7 +20,7 @@ use std::{
     time::Duration,
 };
 
-use flow_wire::{
+use gflow_wire::{
     MediaId, ProjectId,
     rpc::{ImageReference, ImageRequest},
 };

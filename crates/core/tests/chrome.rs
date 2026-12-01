@@ -1,10 +1,10 @@
 //! Live checks against the locally installed Google Chrome (no Google account involved).
 //!
-//! Run with `cargo test -p gf-core --test chrome -- --ignored`.
+//! Run with `cargo test -p gflow-core --test chrome -- --ignored`.
 
 use std::time::Duration;
 
-use gf_core::{
+use gflow_core::{
     GfError,
     chrome::{BrowserHandle, BrowserOptions, Visibility, find_chrome},
 };

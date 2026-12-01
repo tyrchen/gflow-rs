@@ -75,9 +75,9 @@ pub(crate) fn project_context(project: &ProjectId, token: &RecaptchaToken) -> Va
 /// An upper-case UUID string from 16 random bytes, the form the app uses for client ids.
 ///
 /// ```
-/// let id = flow_wire::rpc::new_request_id([0xab; 16]);
+/// let id = gflow_wire::rpc::new_request_id([0xab; 16]);
 /// assert_eq!(id, "ABABABAB-ABAB-4BAB-ABAB-ABABABABABAB");
-/// assert!(flow_wire::is_uuid(&id));
+/// assert!(gflow_wire::is_uuid(&id));
 /// ```
 #[must_use]
 pub fn new_request_id(bytes: [u8; 16]) -> String {

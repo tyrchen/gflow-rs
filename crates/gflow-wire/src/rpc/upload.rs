@@ -28,7 +28,7 @@ impl UploadMime {
     /// Recognise the image type from its first bytes.
     ///
     /// ```
-    /// use flow_wire::rpc::UploadMime;
+    /// use gflow_wire::rpc::UploadMime;
     /// assert_eq!(UploadMime::sniff(b"\x89PNG\r\n\x1a\n...."), Some(UploadMime::Png));
     /// assert_eq!(UploadMime::sniff(b"<svg"), None);
     /// ```

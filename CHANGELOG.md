@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file. See [conven
 ---
 ## [0.2.0](https://github.com/tyrchen/gflow-rs/compare/v0.1.0..v0.2.0) - 2026-12-01
 
+### Documentation
+
+- changelog for v0.2.0 - ([e6887da](https://github.com/tyrchen/gflow-rs/commit/e6887da5fe79ecd4198891ba22e015c8c9532a2d)) - Tyr Chen
+
 ### Features
 
 - **(film)** shot timeline, voiceover overrun warning, quieter warnings - ([5e0a040](https://github.com/tyrchen/gflow-rs/commit/5e0a040cdb582b66ccc07c604f0d19ae122c9ead)) - Tyr Chen

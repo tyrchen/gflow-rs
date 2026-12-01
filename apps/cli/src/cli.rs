@@ -3,14 +3,14 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
-use flow_wire::{
-    ProjectId, WorkflowId,
-    rpc::{ImageAspect, ImageModel, VideoAspect},
-};
-use gf_core::{
+use gflow_core::{
     film::{compose::Node, run::Stage},
     profile::ProfileName,
     video::{Resolution, VideoModel},
+};
+use gflow_wire::{
+    ProjectId, WorkflowId,
+    rpc::{ImageAspect, ImageModel, VideoAspect},
 };
 
 /// Make videos with your Google Flow credits.
@@ -480,7 +480,7 @@ fn prompt(s: &str) -> Result<String, String> {
 /// A workflow id, optionally with Flow's `_upsampled` suffix.
 fn record_id(s: &str) -> Result<String, String> {
     let base = s.strip_suffix("_upsampled").unwrap_or(s);
-    if flow_wire::is_uuid(base) {
+    if gflow_wire::is_uuid(base) {
         Ok(s.to_ascii_lowercase())
     } else {
         Err(format!("{s:?} is not a record id"))

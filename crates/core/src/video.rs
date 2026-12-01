@@ -8,7 +8,7 @@
 
 use std::{fmt, str::FromStr};
 
-use flow_wire::rpc::{ModelFamily, VideoAspect, find_usage};
+use gflow_wire::rpc::{ModelFamily, VideoAspect, find_usage};
 use serde::{Deserialize, Serialize};
 
 use crate::{GfError, Result};
@@ -263,17 +263,17 @@ mod tests {
     #[test]
     fn test_should_price_from_the_recorded_catalog() {
         let payload: Value = serde_json::from_str(include_str!(
-            "../../flow-wire/fixtures/htrjv-2026-12-01.json"
+            "../../gflow-wire/fixtures/htrjv-2026-12-01.json"
         ))
         .expect("fixture");
-        let envelope = flow_wire::Envelope {
-            frames: vec![flow_wire::Frame {
+        let envelope = gflow_wire::Envelope {
+            frames: vec![gflow_wire::Frame {
                 rpcid: "HTrJv".into(),
                 payload: Some(payload),
             }],
             errors: vec![],
         };
-        let families = flow_wire::rpc::parse_model_catalog(&envelope).expect("catalog");
+        let families = gflow_wire::rpc::parse_model_catalog(&envelope).expect("catalog");
         let q = spec(VideoModel::Omni12, true, 8, Resolution::P720)
             .quote(&families, 3)
             .expect("quote");

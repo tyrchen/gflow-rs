@@ -401,18 +401,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
 
 [[package]]
-name = "flow-wire"
-version = "0.2.0"
-dependencies = [
- "base64",
- "form_urlencoded",
- "rstest",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -513,30 +501,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "gf"
-version = "0.2.0"
-dependencies = [
- "clap",
- "flow-wire",
- "gf-core",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "gf-core"
-version = "0.2.0"
+name = "gflow-core"
+version = "0.2.1"
 dependencies = [
  "base64",
  "config",
- "flow-wire",
  "form_urlencoded",
  "futures-util",
  "getrandom 0.4.3",
+ "gflow-wire",
  "maud",
  "reqwest",
  "rstest",
@@ -550,6 +523,33 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tracing",
+]
+
+[[package]]
+name = "gflow-rs"
+version = "0.2.1"
+dependencies = [
+ "clap",
+ "gflow-core",
+ "gflow-wire",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "gflow-wire"
+version = "0.2.1"
+dependencies = [
+ "base64",
+ "form_urlencoded",
+ "rstest",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

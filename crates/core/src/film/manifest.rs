@@ -12,7 +12,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use flow_wire::{ProjectId, rpc::VideoAspect};
+use gflow_wire::{ProjectId, rpc::VideoAspect};
 use serde::{Deserialize, Serialize};
 use tokio::fs;
 

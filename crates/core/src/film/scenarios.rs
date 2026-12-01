@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use flow_wire::{
+use gflow_wire::{
     MediaId, ProjectId, WorkflowId,
     rpc::{
         Credits, GenerationRecord, GenerationStatus, ImageRecord, ImageRequest, ModelFamily,
@@ -50,11 +50,11 @@ struct Fake {
 impl Fake {
     fn new() -> Self {
         let payload: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../flow-wire/fixtures/htrjv-2026-12-01.json"
+            "../../../gflow-wire/fixtures/htrjv-2026-12-01.json"
         ))
         .expect("fixture");
-        let envelope = flow_wire::Envelope {
-            frames: vec![flow_wire::Frame {
+        let envelope = gflow_wire::Envelope {
+            frames: vec![gflow_wire::Frame {
                 rpcid: "HTrJv".into(),
                 payload: Some(payload),
             }],
@@ -62,7 +62,7 @@ impl Fake {
         };
         Self {
             config: Config::default(),
-            families: flow_wire::rpc::parse_model_catalog(&envelope).expect("catalog"),
+            families: gflow_wire::rpc::parse_model_catalog(&envelope).expect("catalog"),
             submits: Vec::new(),
             failures: VecDeque::new(),
             finish: Finish::Done,

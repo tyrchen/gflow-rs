@@ -8,14 +8,14 @@ mod image;
 mod project;
 mod video;
 
-use flow_wire::ProjectId;
-use gf_core::{
+use gflow_core::{
     GfError, Result,
     config::Config,
     flow::Flow,
     paths::Layout,
     profile::{Profile, ProfileName, Profiles},
 };
+use gflow_wire::ProjectId;
 
 use crate::{
     cli::{Cli, Command},

@@ -1,5 +1,5 @@
 [package]
-name = "gf-core"
+name = "gflow-core"
 description = "Session, browser, transport and generation logic behind the gf CLI for Google Flow."
 categories = ["command-line-utilities", "multimedia::video"]
 keywords = ["google-flow", "veo", "video-generation"]
@@ -8,12 +8,12 @@ authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-documentation.workspace = true
+documentation = "https://docs.rs/gflow-core"
 repository.workspace = true
 
 [dependencies]
 config.workspace = true
-flow-wire.workspace = true
+gflow-wire.workspace = true
 form_urlencoded.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true

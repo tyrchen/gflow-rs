@@ -6,7 +6,7 @@ test:
 
 # Tests that start the locally installed Google Chrome (no Google account involved).
 test-live:
-	@cargo test -p gf-core --test chrome -- --ignored
+	@cargo test -p gflow-core --test chrome -- --ignored
 
 # The tests and the Chrome smoke test on Linux (Debian, Chromium, ffmpeg) in a container.
 # seccomp=unconfined lets Chromium's sandbox create its namespaces under Docker.
@@ -14,7 +14,7 @@ test-linux:
 	@docker build -q -f docker/linux-test.Dockerfile -t gf-linux-test docker
 	@docker run --rm --security-opt seccomp=unconfined -v "$(CURDIR)":/src:ro \
 		-v gf-rustup:/home/gf/.rustup -v gf-cargo:/home/gf/.cargo/registry -v gf-target:/home/gf/target \
-		gf-linux-test bash -c 'cargo test --workspace --locked && cargo test -p gf-core --locked --test chrome -- --ignored'
+		gf-linux-test bash -c 'cargo test --workspace --locked && cargo test -p gflow-core --locked --test chrome -- --ignored'
 
 fmt:
 	@cargo +nightly fmt
@@ -59,7 +59,8 @@ release:
 	(git commit -m "docs: changelog for v$$VERSION" || true) && \
 	cargo release tag --execute --no-confirm && \
 	git push origin master && \
-	cargo release push --execute --no-confirm
+	cargo release push --execute --no-confirm && \
+	cargo publish --workspace --locked
 
 update-submodule:
 	@git submodule update --init --recursive --remote

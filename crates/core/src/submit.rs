@@ -6,7 +6,7 @@
 //! - a content refusal: final;
 //! - anything else after the send: the outcome is unknown and the request is never resent.
 
-use flow_wire::{Envelope, SubmitOutcome, classify_reply};
+use gflow_wire::{Envelope, SubmitOutcome, classify_reply};
 
 use crate::{GfError, wire::WriteReply};
 
