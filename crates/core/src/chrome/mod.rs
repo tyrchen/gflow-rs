@@ -11,6 +11,6 @@ pub mod capture;
 mod cdp;
 mod launch;
 
-pub use browser::{BrowserHandle, BrowserOptions};
+pub use browser::{BrowserHandle, BrowserOptions, Minted};
 pub use cdp::{Cdp, CdpEvent};
 pub use launch::{ChromeProcess, Visibility, find_chrome, launch_for_login, launch_with_devtools};

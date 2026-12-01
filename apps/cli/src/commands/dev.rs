@@ -1,12 +1,13 @@
 //! `gf dev`: measurement tools.
 
-use std::{path::PathBuf, time::Instant};
+use std::{fmt::Write as _, path::PathBuf, time::Instant};
 
 use flow_wire::rpc::{self, ImageAspect, ImageModel, ImageRequest};
 use gf_core::{
     GfError, Result,
     chrome::{Visibility, capture, find_chrome},
     flow::random_seed,
+    writes::{WriteLog, WriteOutcome, WriteRecord, WriteSummary, summarize},
 };
 use serde::Serialize;
 use serde_json::json;
@@ -40,6 +41,7 @@ pub async fn run(ctx: &Context<'_>, cmd: DevCommand) -> Result<()> {
             Ok(())
         }
         DevCommand::Read { what, out, project } => read(ctx, what, out, project.project).await,
+        DevCommand::Writes { hours, limit } => writes(ctx, hours, limit).await,
         DevCommand::MintProbe {
             runs,
             headed,
@@ -81,6 +83,95 @@ async fn read(
         None => printer.ok(&json!({ "payload": raw }), || text),
     }
     Ok(())
+}
+
+async fn writes(ctx: &Context<'_>, hours: u16, limit: u16) -> Result<()> {
+    let log = WriteLog::new(ctx.layout.writes_file());
+    let now = WriteRecord::now();
+    let records = log
+        .since(now.saturating_sub(u64::from(hours) * 3600))
+        .await?;
+    let summary = summarize(&records, now);
+    let start = records.len().saturating_sub(usize::from(limit));
+    let shown = records.get(start..).unwrap_or_default();
+    ctx.out.ok(
+        &json!({ "file": log.path(), "hours": hours, "summary": summary, "writes": shown }),
+        || render_writes(hours, &summary, shown, now),
+    );
+    Ok(())
+}
+
+fn render_writes(hours: u16, s: &WriteSummary, shown: &[WriteRecord], now: u64) -> String {
+    let mut text = format!(
+        "last {hours} h: {} attempt(s), {} accepted, {} refused as unusual activity\nlast hour: \
+         {} attempt(s), {} refused; refusals in a row now: {}\n",
+        s.attempts, s.accepted, s.refused, s.last_hour, s.refused_last_hour, s.refusal_streak,
+    );
+    if let Some(n) = s.accepted_before_first_refusal {
+        let _ = writeln!(text, "first refusal came after {n} accepted attempt(s)");
+    }
+    if let Some(ago) = s.since_last_accepted_s {
+        let _ = writeln!(text, "last accepted: {} ago", ago_text(ago));
+    }
+    if let (Some(ok), Some(bad)) = (s.mint_ms_accepted, s.mint_ms_refused) {
+        let _ = writeln!(
+            text,
+            "median mint time: {ok} ms accepted, {bad} ms refused ({} refusal(s) on a reused page)",
+            s.refused_on_reused_page
+        );
+    }
+    if shown.is_empty() {
+        text.push_str("no token-bearing writes recorded in this window");
+        return text;
+    }
+    let _ = writeln!(
+        text,
+        "\n{:<9} {:<7} {:<17} {:<3} {:<13} {:>7} {:>7} {:<5} {:>6}",
+        "ago", "rpc", "action", "try", "outcome", "page ms", "mint ms", "page", "idle s"
+    );
+    for r in shown {
+        let (page_ms, mint_ms, page, idle) = r.mint.map_or_else(
+            || ("-".to_owned(), "-".to_owned(), "-", "-".to_owned()),
+            |m| {
+                (
+                    m.page_ms.to_string(),
+                    m.mint_ms.to_string(),
+                    if m.fresh_page { "new" } else { "reuse" },
+                    m.idle_s.map_or_else(|| "-".to_owned(), |s| s.to_string()),
+                )
+            },
+        );
+        let _ = writeln!(
+            text,
+            "{:<9} {:<7} {:<17} {:<3} {:<13} {page_ms:>7} {mint_ms:>7} {page:<5} {idle:>6}",
+            ago_text(now.saturating_sub(r.at)),
+            r.rpcid,
+            r.action,
+            r.attempt,
+            outcome_text(r.outcome),
+        );
+    }
+    text.trim_end().to_owned()
+}
+
+const fn outcome_text(o: WriteOutcome) -> &'static str {
+    match o {
+        WriteOutcome::Accepted => "accepted",
+        WriteOutcome::Refused => "refused",
+        WriteOutcome::Rejected => "rejected",
+        WriteOutcome::ContentPolicy => "policy",
+        WriteOutcome::Indeterminate => "indeterminate",
+        WriteOutcome::NotSent => "not sent",
+        WriteOutcome::MintFailed => "mint failed",
+    }
+}
+
+fn ago_text(secs: u64) -> String {
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 => format!("{}m", secs / 60),
+        _ => format!("{}h{:02}m", secs / 3600, secs % 3600 / 60),
+    }
 }
 
 #[derive(Debug, Serialize)]

@@ -125,3 +125,36 @@ fn test_should_need_yes_before_deleting() {
     assert_eq!(code, 2, "{stderr}");
     assert!(stderr.contains("--yes"), "{stderr}");
 }
+
+#[test]
+fn test_should_summarize_recent_writes_offline() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let line = |at: u64, outcome: &str| {
+        format!(
+            r#"{{"at":{at},"profile":"default","rpcid":"ogiZ0b","action":"IMAGE_GENERATION","attempt":0,"outcome":"{outcome}","visibility":"headless","chrome":158,"proxy":false,"mint":{{"freshPage":true,"pageMs":900,"mintMs":700,"polls":2,"pageMints":0,"browserAgeS":3}}}}"#
+        )
+    };
+    let data = home.path().join("data");
+    std::fs::create_dir_all(&data).expect("data dir");
+    let log = [
+        line(now - 100, "accepted"),
+        line(now - 10, "refused"),
+        "torn".into(),
+    ]
+    .join("\n");
+    std::fs::write(data.join("writes.jsonl"), log).expect("write log");
+    let (code, stdout, stderr) = gf(home.path(), &["--json", "dev", "writes"]);
+    assert_eq!(code, 0, "{stderr}");
+    let doc = json(&stdout);
+    assert_eq!(doc["summary"]["attempts"], 2);
+    assert_eq!(doc["summary"]["refused"], 1);
+    assert_eq!(doc["summary"]["refusalStreak"], 1);
+    assert_eq!(doc["writes"].as_array().map(Vec::len), Some(2));
+    let (code, stdout, _) = gf(home.path(), &["dev", "writes"]);
+    assert_eq!(code, 0);
+    assert!(stdout.contains("1 refused as unusual activity"), "{stdout}");
+}

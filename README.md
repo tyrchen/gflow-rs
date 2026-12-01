@@ -90,6 +90,29 @@ consistency, camera axis, prompt pitfalls, dialogue budget, QA.
 - Ctrl-C (or SIGTERM) stops gf and its Chrome cleanly (exit 130); `gf ledger` shows whether a
   billable request was in flight.
 
+## Refusals
+
+Flow refuses a generation as "unusual activity" (exit 10, never billed) when Google's reCAPTCHA
+Enterprise scores the request too low. Flow never says why. The score depends on the account's
+recent volume, the pace of requests, the browser and the network. gf logs every token-bearing
+attempt, so the pattern can be read afterwards:
+
+```bash
+gf dev writes              # last 24 h: attempts, refusals, refusal streak, mint timings
+gf dev writes --hours 2 --json
+```
+
+Read it like this:
+
+- Many attempts in the last hours, then refusals in a row: volume. Stop for 30-60 minutes (or
+  until tomorrow) and spread the work out.
+- A refusal on the first attempt after a quiet period: not volume. Compare a headed run
+  (`gf dev mint-probe --runs 3 --headed`) with a headless one, and check the proxy or network.
+- Refusals only on a reused page (`page` column `reuse`) or after a long `idle s`: the page
+  went stale; gf already re-opens it after 10 idle minutes and after any refusal.
+
+Never retry a refusal in a loop: each refused attempt lowers the account's score further.
+
 ## Scripting
 
 Every command takes `--json` and prints one document on stdout:
@@ -108,7 +131,7 @@ Branch on the exit code:
 | 2 | usage: bad input, a lint error, unpicked keyframes, or `--yes` missing |
 | 3 | signed out |
 | 4 | accepted and still rendering |
-| 10 | refused as unusual activity (not billed) |
+| 10 | refused as unusual activity (not billed); see [Refusals](#refusals) |
 | 11 | content policy (not billed) |
 | 12 | credits (cap or balance) |
 | 13 | indeterminate (maybe billed; never resend) |
@@ -123,6 +146,8 @@ Branch on the exit code:
     `gf-chrome.log` there);
   - `profiles/<name>/session.json`, the cookie snapshot, with mode 0600;
   - `ledger.jsonl`, the credit ledger;
+  - `writes.jsonl`, every token-bearing write attempt with its outcome and how its token was
+    minted (no token, prompt or cookie);
   - `incidents/`, redacted copies of unexpected replies.
 - **Configuration:** `$XDG_CONFIG_HOME/gf/config.yaml`, else `~/.config/gf/config.yaml`.
   - Keys: `outputDir`, `chromePath`, `ffmpegPath`, `ffprobePath`, `proxy`, `maxCredits`,

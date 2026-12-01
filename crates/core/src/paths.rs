@@ -1,7 +1,7 @@
 //! Where gf keeps its files.
 //!
 //! - data: `$GF_HOME`, else `$XDG_DATA_HOME/gf`, else `~/.local/share/gf` (`profiles/<name>/`,
-//!   `default-profile`, `incidents/`);
+//!   `default-profile`, `ledger.jsonl`, `writes.jsonl`, `incidents/`);
 //! - config: `$XDG_CONFIG_HOME/gf/config.yaml`, else `~/.config/gf/config.yaml`.
 
 use std::{env, path::PathBuf};
@@ -61,6 +61,12 @@ impl Layout {
     #[must_use]
     pub fn ledger_file(&self) -> PathBuf {
         self.data_dir.join("ledger.jsonl")
+    }
+
+    /// The log of token-bearing write attempts (see [`crate::writes`]).
+    #[must_use]
+    pub fn writes_file(&self) -> PathBuf {
+        self.data_dir.join("writes.jsonl")
     }
 
     /// Where redacted unexpected replies are kept for diagnosis.

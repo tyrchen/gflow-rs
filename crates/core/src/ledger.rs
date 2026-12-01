@@ -122,26 +122,7 @@ impl Ledger {
     ///
     /// [`GfError::Io`] on a write failure.
     pub async fn append(&self, entry: &LedgerEntry) -> Result<()> {
-        if let Some(dir) = self.path.parent() {
-            create_private_dir(dir).await?;
-        }
-        let mut line = serde_json::to_string(entry)
-            .map_err(|e| GfError::Usage(format!("encoding the ledger: {e}")))?;
-        line.push('\n');
-        let mut options = fs::OpenOptions::new();
-        options.append(true).create(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut file = options
-            .open(&self.path)
-            .await
-            .map_err(GfError::io(format!("opening {}", self.path.display())))?;
-        file.write_all(line.as_bytes())
-            .await
-            .map_err(GfError::io("writing the ledger"))?;
-        file.sync_data()
-            .await
-            .map_err(GfError::io("writing the ledger"))
+        append_json_line(&self.path, entry).await
     }
 
     /// The last `n` readable lines, oldest first.
@@ -162,6 +143,31 @@ impl Ledger {
         let skip = entries.len().saturating_sub(n);
         Ok(entries.into_iter().skip(skip).collect())
     }
+}
+
+/// Append `value` as one JSON line to `path` (file mode 0600, directory created private), and
+/// sync it.
+pub(crate) async fn append_json_line(path: &Path, value: &impl Serialize) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        create_private_dir(dir).await?;
+    }
+    let mut line = serde_json::to_string(value)
+        .map_err(|e| GfError::Usage(format!("encoding {}: {e}", path.display())))?;
+    line.push('\n');
+    let mut options = fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
+        .open(path)
+        .await
+        .map_err(GfError::io(format!("opening {}", path.display())))?;
+    file.write_all(line.as_bytes())
+        .await
+        .map_err(GfError::io(format!("writing {}", path.display())))?;
+    file.sync_data()
+        .await
+        .map_err(GfError::io(format!("writing {}", path.display())))
 }
 
 #[cfg(test)]

@@ -146,3 +146,4 @@ gf dev capture --out gf-capture.jsonl
 - **人工审片发现的问题**：s02 只有道具没有人物，但道具设定图"握在手里做比例参照"，那只手带着毛衣袖子进了画面，和人物的藏青外套矛盾。入门模板改为用台面做比例参照，并写进 `skills/gf-film`。
 - **Linux**（`make test-linux`：Debian trixie、Chromium 156、ffmpeg 7.1、aarch64）：全部测试和真实 Chromium 冒烟测试通过；离线 `film cut` + `qa` 通过；用 cookie 快照直连的 `credits`、`models`、`film plan` 通过。Chromium 在 Docker 默认 seccomp 下无法建立沙箱（"No usable sandbox"），容器需 `--security-opt seccomp=unconfined`；gf 现在会把这种启动失败解释清楚。Linux 上铸 token 需要先在有图形界面的环境里 `gf auth login`，本次没有测。
 - **中断**：`gf upload` 铸 token 期间按 Ctrl-C，退出码 130，headless Chrome 随之退出，无残留进程。
+- **拒绝诊断**：Flow 不说明"unusual activity"拒绝的原因。gf 现在把每次带 token 的请求写进 `writes.jsonl`（结果、尝试序号、是否新开页面、页面加载和铸 token 的毫秒数、距上次铸 token 的秒数、浏览器已运行时长、headless/headed、Chrome 版本、是否走代理；不含 token、提示词和 cookie）。`gf dev writes` 汇总最近 24 小时的模式，最后一次拒绝时 gf 也会把当天的计数打到日志里。

@@ -32,5 +32,6 @@ pub mod session;
 pub mod submit;
 pub mod video;
 pub mod wire;
+pub mod writes;
 
 pub use error::{Charged, GfError, NextAction, Result};

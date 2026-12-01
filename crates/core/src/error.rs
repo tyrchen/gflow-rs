@@ -65,7 +65,7 @@ pub enum GfError {
     /// Flow refused the request as unusual activity, twice. Nothing was billed.
     #[error(
         "Flow refused the request as unusual activity (not billed); wait 30-60 minutes before \
-         retrying"
+         retrying (`gf dev writes` shows the recent pattern)"
     )]
     Refused,
     /// Flow rejected the request as malformed. Nothing was billed.

@@ -36,6 +36,7 @@ use crate::{
     submit::{Decision, decide},
     video::{Quote, VideoSpec},
     wire::{ReadFailure, WireClient},
+    writes::{MintTrace, WriteLog, WriteOutcome, WriteRecord, summarize},
 };
 
 /// How long to back off when Flow refuses a status read as unusual activity.
@@ -61,6 +62,7 @@ pub struct Flow {
     session: Option<(Session, ShellTokens)>,
     stats: FlowStats,
     ledger: Ledger,
+    writes: WriteLog,
     catalog: Option<Vec<ModelFamily>>,
 }
 
@@ -99,6 +101,30 @@ pub struct Settlement {
     pub charged: i64,
 }
 
+/// Seconds in a day: the window of the refusal summary.
+const DAY_SECS: u64 = 24 * 3600;
+
+/// What a write-log line records about the attempt besides its outcome.
+#[derive(Debug, Clone, Copy)]
+struct AttemptOf {
+    action: RecaptchaAction,
+    attempt: u8,
+    chrome: u32,
+    visibility: Visibility,
+}
+
+/// The write-log outcome of a decision.
+fn write_outcome(decision: &Decision) -> WriteOutcome {
+    match decision {
+        Decision::Accepted(_) => WriteOutcome::Accepted,
+        Decision::RetryFresh | Decision::Fail(GfError::Refused) => WriteOutcome::Refused,
+        Decision::Fail(GfError::Rejected { .. }) => WriteOutcome::Rejected,
+        Decision::Fail(GfError::ContentPolicy { .. }) => WriteOutcome::ContentPolicy,
+        Decision::Fail(GfError::Network(_)) => WriteOutcome::NotSent,
+        Decision::Fail(_) => WriteOutcome::Indeterminate,
+    }
+}
+
 /// Counters of one connection, for diagnostics.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FlowStats {
@@ -115,6 +141,7 @@ impl Flow {
     pub fn new(profile: Profile, config: Config, layout: Layout) -> Result<Self> {
         let wire = WireClient::new(config.http_timeout(), config.proxy.as_deref())?;
         let ledger = Ledger::new(layout.ledger_file());
+        let writes = WriteLog::new(layout.writes_file());
         Ok(Self {
             profile,
             config,
@@ -125,6 +152,7 @@ impl Flow {
             session: None,
             stats: FlowStats::default(),
             ledger,
+            writes,
             catalog: None,
         })
     }
@@ -440,21 +468,86 @@ impl Flow {
                 self.restart_browser().await?;
             }
             let (session, tokens) = self.live_session().await?;
-            let token = self.browser().await?.mint(project, action).await?;
-            let call = build(&token)?;
+            let browser = self.browser().await?;
+            let attempt_of = AttemptOf {
+                action,
+                attempt,
+                chrome: browser.chrome(),
+                visibility: browser.visibility(),
+            };
+            let minted = match browser.mint(project, action).await {
+                Ok(minted) => minted,
+                Err(e) => {
+                    self.log_write(&attempt_of, "", WriteOutcome::MintFailed, None)
+                        .await;
+                    return Err(e);
+                }
+            };
+            let call = build(&minted.token)?;
             let reply = self.wire.send_write(&session, &tokens, &call).await;
-            match decide(call.rpcid, project.as_str(), reply, attempt) {
+            let decision = decide(call.rpcid, project.as_str(), reply, attempt);
+            let outcome = write_outcome(&decision);
+            self.log_write(&attempt_of, call.rpcid, outcome, Some(minted.trace))
+                .await;
+            match decision {
                 Decision::Accepted(envelope) => return Ok(envelope),
                 Decision::RetryFresh => self.stats.refused += 1,
                 Decision::Fail(e) => {
                     if matches!(e, GfError::Refused) {
                         self.stats.refused += 1;
+                        self.warn_refusal_pattern().await;
                     }
                     return Err(e);
                 }
             }
         }
         Err(GfError::Refused)
+    }
+
+    /// Append one attempt to the write log; a failure there must not fail the write.
+    async fn log_write(
+        &self,
+        of: &AttemptOf,
+        rpcid: &str,
+        outcome: WriteOutcome,
+        mint: Option<MintTrace>,
+    ) {
+        let record = WriteRecord {
+            at: WriteRecord::now(),
+            profile: self.profile.name.as_str().to_owned(),
+            rpcid: rpcid.to_owned(),
+            action: of.action.as_str().to_owned(),
+            attempt: of.attempt,
+            outcome,
+            visibility: match of.visibility {
+                Visibility::Headless => "headless",
+                Visibility::Headed => "headed",
+            }
+            .to_owned(),
+            chrome: of.chrome,
+            proxy: self.config.proxy.is_some(),
+            mint,
+        };
+        if let Err(e) = self.writes.append(&record).await {
+            warn!(error = %e, "could not write the write log");
+        }
+    }
+
+    /// Log the last day's pattern next to a final refusal, so the evidence is on screen.
+    async fn warn_refusal_pattern(&self) {
+        let now = WriteRecord::now();
+        let Ok(records) = self.writes.since(now.saturating_sub(DAY_SECS)).await else {
+            return;
+        };
+        let s = summarize(&records, now);
+        warn!(
+            attempts_24h = s.attempts,
+            accepted_24h = s.accepted,
+            refused_24h = s.refused,
+            attempts_1h = s.last_hour,
+            refusal_streak = s.refusal_streak,
+            "refused as unusual activity; `gf dev writes` shows the pattern"
+        );
     }
 
     /// Generate images (`ogiZ0b`, synchronous). Images bill the daily image quota, not credits.

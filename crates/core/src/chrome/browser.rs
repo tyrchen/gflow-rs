@@ -31,6 +31,7 @@ use super::{
 use crate::{
     GfError, Result,
     session::{BrowserCookie, Session, reduced_user_agent},
+    writes::MintTrace,
 };
 
 const REARM_AFTER: Duration = Duration::from_secs(600);
@@ -55,11 +56,20 @@ pub struct BrowserOptions {
     pub proxy: Option<String>,
 }
 
+/// A minted token and how it was minted.
+#[derive(Debug)]
+pub struct Minted {
+    /// The token.
+    pub token: RecaptchaToken,
+    /// How it was minted (for the write log).
+    pub trace: MintTrace,
+}
+
 enum Request {
     Mint {
         project: ProjectId,
         action: RecaptchaAction,
-        reply: oneshot::Sender<Result<RecaptchaToken>>,
+        reply: oneshot::Sender<Result<Minted>>,
     },
     Session {
         reply: oneshot::Sender<Result<Session>>,
@@ -76,6 +86,10 @@ pub struct BrowserHandle {
     task: JoinHandle<()>,
     /// The actor's DevTools connection, watched for Chrome dying under it.
     cdp: Cdp,
+    /// Chrome's major version.
+    chrome: u32,
+    /// Headless or headed.
+    visibility: Visibility,
 }
 
 impl BrowserHandle {
@@ -103,7 +117,9 @@ impl BrowserHandle {
             .ok_or_else(|| GfError::Chrome(format!("unrecognised Chrome version {product:?}")))?;
         info!(product, "chrome started");
         let watch = cdp.clone();
+        let visibility = options.visibility;
         let actor = Actor {
+            started: Instant::now(),
             process,
             cdp,
             options,
@@ -117,6 +133,8 @@ impl BrowserHandle {
             tx,
             task,
             cdp: watch,
+            chrome: major,
+            visibility,
         })
     }
 
@@ -137,11 +155,7 @@ impl BrowserHandle {
     ///
     /// [`GfError::SignedOut`] when Flow redirects to Google sign-in; [`GfError::Cdp`] or
     /// [`GfError::Network`] when the page cannot be loaded or does not mint in time.
-    pub async fn mint(
-        &self,
-        project: &ProjectId,
-        action: RecaptchaAction,
-    ) -> Result<RecaptchaToken> {
+    pub async fn mint(&self, project: &ProjectId, action: RecaptchaAction) -> Result<Minted> {
         let project = project.clone();
         self.ask(|reply| Request::Mint {
             project,
@@ -158,6 +172,18 @@ impl BrowserHandle {
     /// [`GfError::Cdp`] when the browser cannot be read.
     pub async fn session(&self) -> Result<Session> {
         self.ask(|reply| Request::Session { reply }).await
+    }
+
+    /// Chrome's major version.
+    #[must_use]
+    pub const fn chrome(&self) -> u32 {
+        self.chrome
+    }
+
+    /// Headless or headed.
+    #[must_use]
+    pub const fn visibility(&self) -> Visibility {
+        self.visibility
     }
 
     /// Whether the actor and its Chrome are still running (a crashed Chrome ends the actor).
@@ -190,9 +216,12 @@ struct Page {
     target_id: String,
     session_id: String,
     armed: bool,
+    /// Tokens minted on this page.
+    mints: u32,
 }
 
 struct Actor {
+    started: Instant,
     process: ChromeProcess,
     cdp: Cdp,
     options: BrowserOptions,
@@ -225,11 +254,7 @@ impl Actor {
         self.shutdown().await;
     }
 
-    async fn mint(
-        &mut self,
-        project: &ProjectId,
-        action: RecaptchaAction,
-    ) -> Result<RecaptchaToken> {
+    async fn mint(&mut self, project: &ProjectId, action: RecaptchaAction) -> Result<Minted> {
         // Wall time on purpose: a monotonic clock may not count a system sleep.
         let idle = self
             .last_mint
@@ -241,6 +266,8 @@ impl Actor {
             );
             self.close_page().await;
         }
+        let fresh_page = self.page.as_ref().is_none_or(|p| !p.armed);
+        let opening = Instant::now();
         let session_id = match self.armed_page(project).await {
             Ok(id) => id,
             Err(e) => {
@@ -248,8 +275,13 @@ impl Actor {
                 return Err(e);
             }
         };
-        let deadline = Instant::now() + MINT_BUDGET;
+        let page_ms = if fresh_page { millis(opening) } else { 0 };
+        let page_mints = self.page.as_ref().map_or(0, |p| p.mints);
+        let minting = Instant::now();
+        let deadline = minting + MINT_BUDGET;
+        let mut polls = 0u32;
         loop {
+            polls += 1;
             let remaining = deadline.saturating_duration_since(Instant::now());
             let attempt = timeout(remaining, self.evaluate(&session_id, &mint_script(action)))
                 .await
@@ -257,8 +289,23 @@ impl Actor {
             match attempt {
                 Ok(Value::String(token)) if !token.is_empty() => {
                     self.last_mint = Some(SystemTime::now());
-                    debug!(action = action.as_str(), "minted");
-                    return Ok(RecaptchaToken::new(token));
+                    if let Some(page) = self.page.as_mut() {
+                        page.mints += 1;
+                    }
+                    let trace = MintTrace {
+                        fresh_page,
+                        page_ms,
+                        mint_ms: millis(minting),
+                        polls,
+                        idle_s: idle.map(|d| d.as_secs()),
+                        page_mints,
+                        browser_age_s: self.started.elapsed().as_secs(),
+                    };
+                    debug!(action = action.as_str(), ?trace, "minted");
+                    return Ok(Minted {
+                        token: RecaptchaToken::new(token),
+                        trace,
+                    });
                 }
                 Ok(other) => debug!(?other, "mint returned no token yet"),
                 Err(e) => debug!(error = %e, "mint not ready"),
@@ -348,6 +395,7 @@ impl Actor {
             target_id,
             session_id,
             armed: false,
+            mints: 0,
         })
     }
 
@@ -433,6 +481,11 @@ impl Actor {
             let _ = self.process.child.kill().await;
         }
     }
+}
+
+/// Milliseconds since `since`.
+fn millis(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 fn string_field(value: &Value, key: &str) -> Result<String> {

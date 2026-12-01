@@ -148,7 +148,7 @@ Use `--json` for anything a script or you will act on, and branch on the **exit 
 | 2 | usage, lint error, unpicked keyframes (when spending), unmeasured shape, needs `--yes`, or another gf command holds the film | stopping at the gate (the default `--through keys`) is exit 0, not this. Add `--yes` only after `plan` and the user's cost approval; an "unmeasured" shape means untested model/duration/resolution, so confirm with one trial |
 | 3 | signed out | tell the user to sign in; do not loop |
 | 4 | still running | run the same `gf film run` again: it only waits for submitted clips, it never resubmits them |
-| 10 | refused as unusual activity, **not billed** | stop and wait 30-60 minutes before any more generations; do not retry in a loop |
+| 10 | refused as unusual activity, **not billed** | stop and wait 30-60 minutes before any more generations; do not retry in a loop. `gf dev writes` shows the day's attempts, refusal streak and mint timings: report that pattern to the user |
 | 11 | content policy | check age words, text, people; change the prompt; never resend unchanged |
 | 12 | credits cap or balance | stop; raise `--max-credits` only with the user's approval, or top up |
 | 13 | **indeterminate, maybe billed** | **never resend.** Check `gf film status` and the user's Flow project for the clip first. gf will not resubmit it automatically either |

@@ -431,6 +431,19 @@ pub enum DevCommand {
         #[command(flatten)]
         project: ProjectArg,
     },
+    /// Show recent token-bearing writes and the pattern behind unusual-activity refusals.
+    #[command(
+        after_help = "Examples:\n  gf dev writes                 # the last 24 hours\n  gf dev \
+                      writes --hours 2 --json"
+    )]
+    Writes {
+        /// How many hours back to look.
+        #[arg(long, default_value_t = 24, value_parser = clap::value_parser!(u16).range(1..=720))]
+        hours: u16,
+        /// How many of the latest attempts to list.
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u16).range(1..=1000))]
+        limit: u16,
+    },
     /// Measure how often headless reCAPTCHA tokens are accepted: N one-image generations.
     MintProbe {
         /// How many generations.
