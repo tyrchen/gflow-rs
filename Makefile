@@ -53,11 +53,13 @@ check-agent-sync:
 	}
 
 release:
-	@cargo release tag --execute
-	@git cliff -o CHANGELOG.md
-	@git commit -a -n -m "Update CHANGELOG.md" || true
-	@git push origin master
-	@cargo release push --execute
+	@VERSION=$$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "gf") | .version'); \
+	git cliff --tag "v$$VERSION" -o CHANGELOG.md && \
+	git add CHANGELOG.md && \
+	(git commit -m "docs: changelog for v$$VERSION" || true) && \
+	cargo release tag --execute --no-confirm && \
+	git push origin master && \
+	cargo release push --execute --no-confirm
 
 update-submodule:
 	@git submodule update --init --recursive --remote
